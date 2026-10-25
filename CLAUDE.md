@@ -34,7 +34,8 @@ There is no build step. The app is plain HTML/CSS/JS with ES modules loaded dire
 | `sw.js` | Service worker — network-first strategy |
 | `activate-tags.html` | One-off admin utility to bulk-set `active: true` on all tags |
 | `manifest.json` | PWA manifest |
-| `icon.svg` | Primary PWA icon (SVG, used for both `any` and `maskable` purposes) |
+| `icon.svg` | SVG icon (favicon, extra manifest icon) |
+| `icons/` | PNG icons for the manifest: `icon-192.png`, `icon-512.png`, `icon-maskable.png` (full background, motif in safe zone). Required for Android Chrome WebAPK install |
 
 ## State Model
 
@@ -64,5 +65,5 @@ Only two hardcoded email addresses (in `public/app.js`) are allowed past the aut
 - **Section reordering** — card sections in `index.html` can be reordered by the user; order is persisted in `localStorage` under key `mita-tanaan-syotaisiin-section-order-manual-v1`.
 - **XSS protection** — all user/Firestore content rendered into HTML goes through `escapeHtml()`.
 - **Service worker** — network-first strategy: always fetches from network, caches on success, falls back to cache only when offline. After changes to `sw.js` or static assets, bump `CACHE_NAME` in `sw.js` so old caches are evicted.
-- **PWA install prompt** — `beforeinstallprompt` is captured in a plain `<script>` block (not a module) in `index.html` so it fires before ES module code. Install buttons with class `.pwa-install-btn` are shown/hidden automatically. `icon.svg` is the primary icon (SVG, `sizes: "any"`); PNG icons are fallbacks.
-- **Manifest scope** — `start_url`, `scope`, and `id` are all `"/"`. The SW registration scope must also be `"/"` to match.
+- **PWA install prompt** — `beforeinstallprompt` is captured in a plain `<script>` block (not a module) in `index.html` so it fires before ES module code. Install buttons with class `.pwa-install-btn` are shown/hidden automatically. Manifest icons are PNGs in `icons/` (same soup-bowl motif as `icon.svg`).
+- **Manifest identity** — `id` is `"mita-tanaan-syotaisiin"`, `start_url` is `"."`, `scope` is `"./"`. Changing `id` makes Chrome treat it as a different app (users must reinstall).
