@@ -61,6 +61,7 @@ The allowlist of two email addresses lives only in `firestore.rules` (verified e
 
 - **No delete operations** — records are deactivated with `active: false`, never deleted from Firestore.
 - **Recipe linking** — foods can link to a recipe via `recipeId`. If not set, the app falls back to name-matching (`normalizeRecipeName`).
+- **API key restriction** — the browser API key (Google Cloud → Credentials) only accepts HTTP referrers `mita-tanaan-syotaisiin.web.app`, `mita-tanaan-syotaisiin.firebaseapp.com`, `localhost:5050` and `localhost:5000`. Local preview on another port needs that port added there.
 - **Draft persistence** — `state.planner`, `state.shoppingListItems` and the plan name/day inputs are saved to `localStorage` key `mita-tanaan-syotaisiin-draft-v1` on every change and restored after sign-in.
 - **Section reordering** — card sections in `index.html` can be reordered by the user; order is persisted in `localStorage` under key `mita-tanaan-syotaisiin-section-order-manual-v1`.
 - **XSS protection** — all user/Firestore content rendered into HTML goes through `escapeHtml()`.
