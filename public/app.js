@@ -3,7 +3,7 @@ import {
   signInWithPopup,
   onAuthStateChanged,
   signOut
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
   collection,
   doc,
@@ -16,9 +16,7 @@ import {
   orderBy,
   serverTimestamp,
   limit
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-const allowedUsers = ["tkoljonen@gmail.com", "koljonen.pia@gmail.com"];
+} from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
 const state = {
   tags: [],
@@ -40,7 +38,8 @@ const state = {
 };
 
 const SECTION_ORDER_STORAGE_KEY = "mita-tanaan-syotaisiin-section-order-manual-v1";
-const DEFAULT_SECTION_ORDER = ["settings","import","recipes","new-food","tags","planner","compact-week","history"];
+const DRAFT_STORAGE_KEY = "mita-tanaan-syotaisiin-draft-v1";
+const DEFAULT_SECTION_ORDER = ["settings","recipes","new-food","tags","planner","compact-week","history"];
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -90,6 +89,37 @@ function splitTagsString(value) {
   return String(value ?? "").split(/[;,]/).map(v => v.trim()).filter(Boolean);
 }
 
+// Keskeneräinen ruokalista ja ostoslista säilyvät laitteella, vaikka Android sulkisi sovelluksen
+function saveDraft() {
+  try {
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({
+      planner: state.planner,
+      shoppingListItems: state.shoppingListItems,
+      planName: document.getElementById("planName").value || "",
+      daysCount: document.getElementById("daysCount").value || "",
+      startWeekday: document.getElementById("startWeekday").value || ""
+    }));
+  } catch {}
+}
+
+function restoreDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "null");
+    if (!draft) return;
+    if (Array.isArray(draft.planner)) {
+      state.planner = draft.planner.map(row => ({
+        ...row,
+        filterTags: Array.isArray(row.filterTags) ? row.filterTags : [],
+        tags: Array.isArray(row.tags) ? row.tags : []
+      }));
+    }
+    if (Array.isArray(draft.shoppingListItems)) state.shoppingListItems = draft.shoppingListItems.map(String);
+    if (draft.planName) document.getElementById("planName").value = draft.planName;
+    if (draft.daysCount) document.getElementById("daysCount").value = draft.daysCount;
+    if (state.weekdays.includes(draft.startWeekday)) document.getElementById("startWeekday").value = draft.startWeekday;
+  } catch {}
+}
+
 async function signIn() {
   const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
   if (isStandalone) {
@@ -106,6 +136,16 @@ async function signIn() {
 
 async function signOutUser() {
   await signOut(auth);
+}
+
+async function hasDataAccess() {
+  try {
+    await getDocs(query(collection(db, "tags"), limit(1)));
+    return true;
+  } catch (err) {
+    // Muut virheet (esim. verkko) näytetään tietojen latauksen yhteydessä
+    return err?.code !== "permission-denied";
+  }
 }
 
 async function loadTagsFromFirestore() {
@@ -234,6 +274,7 @@ function getFilteredFoodsForRow(row) {
 }
 
 function renderPlanner() {
+  saveDraft();
   const area = document.getElementById("plannerArea");
   if (!state.planner.length) {
     area.innerHTML = '<div class="muted">Luo ensin ruokalistarunko.</div>';
@@ -828,6 +869,7 @@ function splitIngredientsToItems(text) {
 }
 
 function renderShoppingList() {
+  saveDraft();
   const area = document.getElementById("shoppingListArea");
   const empty = document.getElementById("shoppingListEmpty");
   const meta = document.getElementById("shoppingListMeta");
@@ -852,6 +894,7 @@ function renderShoppingList() {
     input.oninput = () => {
       const idx = Number(input.dataset.shoppingIndex);
       state.shoppingListItems[idx] = input.value || "";
+      saveDraft();
       meta.textContent = `Rivejä yhteensä: ${state.shoppingListItems.filter(Boolean).length}`;
     };
   });
@@ -1167,20 +1210,15 @@ document.getElementById("toggleRecipeManagerBtn").addEventListener("click", asyn
   syncRecipeManagerUi();
   if (state.recipeManagerOpen) await refreshRecipes();
 });
-document.getElementById("importRecipesBtn").addEventListener("click", () => {
-  window.open(`./import.html?v=${Date.now()}`, "_blank", "noopener,noreferrer");
-  setStatus("importStatus", "Reseptituonti avattu uuteen välilehteen.");
-});
-document.getElementById("importFoodsBtn").addEventListener("click", () => {
-  window.open(`./import-foods.html?v=${Date.now()}`, "_blank", "noopener,noreferrer");
-  setStatus("importStatus", "Ruoka-/tagituonti avattu uuteen välilehteen.");
-});
 document.getElementById("addFoodBtn").addEventListener("click", addFood);
 document.getElementById("addTagBtn").addEventListener("click", addTag);
 document.getElementById("saveFoodTagsBtn").addEventListener("click", saveFoodTags);
 document.getElementById("foodTagEditorSelect").addEventListener("change", e => {
   state.selectedEditorFoodId = e.target.value;
   renderFoodEditor();
+});
+["planName", "daysCount", "startWeekday"].forEach(id => {
+  document.getElementById(id).addEventListener("input", saveDraft);
 });
 document.getElementById("savePlanBtn").addEventListener("click", savePlan);
 document.getElementById("clearPlanBtn").addEventListener("click", clearPlanner);
@@ -1231,7 +1269,8 @@ onAuthStateChanged(auth, async user => {
     return;
   }
 
-  if (!allowedUsers.includes(user.email || "")) {
+  // Käyttöoikeus tarkistetaan Firestoren säännöissä (firestore.rules), ei selaimessa
+  if (!(await hasDataAccess())) {
     authShell.style.display = "";
     appShell.style.display = "none";
     userInfo.textContent = "";
@@ -1244,5 +1283,6 @@ onAuthStateChanged(auth, async user => {
   appShell.style.display = "";
   userInfo.textContent = `${user.displayName || ""} (${user.email || ""})`;
   initSectionOrdering();
+  restoreDraft();
   await loadInitFromFirestore();
 });

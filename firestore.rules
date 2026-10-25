@@ -11,8 +11,10 @@ service cloud.firestore {
         );
     }
 
+    // Sovellus ei poista mitään (tiedot passivoidaan active: false), joten poisto estetään kokonaan
     match /{document=**} {
-      allow read, write: if isAllowedUser();
+      allow read, create, update: if isAllowedUser();
+      allow delete: if false;
     }
   }
 }

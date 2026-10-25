@@ -35,7 +35,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-10-25a</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-10-25b</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -79,29 +79,15 @@
           <button id="buildBtn">Luo ruokalistarunko</button>
           <button id="refreshBtn" class="secondary">Päivitä tiedot</button>
         </div>
-        <div id="settingsStatus"></div>
-      </div>
-
-      <div class="card" data-reorderable-section="1" data-section-title="Reseptien tuonti">
-        <h2 data-section-key="import">2. Reseptien tuonti</h2>
-        <div class="section-order-controls">
-          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
-          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
-        </div>
-        <div class="small muted">Firebase-versiossa tuonti tehdään erillisillä tuontisivuilla.</div>
-        <div class="row" style="margin-top:12px;">
-          <button id="importRecipesBtn">Avaa reseptituonti</button>
-          <button id="importFoodsBtn" class="secondary">Avaa ruoka-/tagituonti</button>
-        </div>
         <div class="row" style="margin-top:12px;">
           <div class="editor-block"><strong>Nykyinen reseptimäärä:</strong> <span id="recipeCount">0</span></div>
           <div class="editor-block"><strong>Nykyinen ruokamäärä:</strong> <span id="foodCount">0</span></div>
         </div>
-        <div id="importStatus"></div>
+        <div id="settingsStatus"></div>
       </div>
 
       <div class="card" data-reorderable-section="1" data-section-title="Reseptit">
-        <h2 data-section-key="recipes">3. Reseptit</h2>
+        <h2 data-section-key="recipes">2. Reseptit</h2>
         <div class="section-order-controls">
           <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
           <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
@@ -129,7 +115,7 @@
       </div>
 
       <div class="card" data-reorderable-section="1" data-section-title="Lisää uusi ruokalaji">
-        <h2 data-section-key="new-food">4. Lisää uusi ruokalaji</h2>
+        <h2 data-section-key="new-food">3. Lisää uusi ruokalaji</h2>
         <div class="section-order-controls">
           <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
           <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
@@ -149,7 +135,7 @@
       </div>
 
       <div class="card" data-reorderable-section="1" data-section-title="Tagien hallinta">
-        <h2 data-section-key="tags">5. Tagien hallinta</h2>
+        <h2 data-section-key="tags">4. Tagien hallinta</h2>
         <div class="section-order-controls">
           <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
           <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
@@ -176,7 +162,7 @@
       </div>
 
       <div class="card" data-reorderable-section="1" data-section-title="Ruokalistan suunnittelu">
-        <h2 data-section-key="planner">6. Ruokalistan suunnittelu</h2>
+        <h2 data-section-key="planner">5. Ruokalistan suunnittelu</h2>
         <div class="section-order-controls">
           <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
           <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
@@ -208,7 +194,7 @@
       </div>
 
       <div class="card" data-reorderable-section="1" data-section-title="Kompakti viikkonäkymä">
-        <h2 data-section-key="compact-week">7. Kompakti viikkonäkymä</h2>
+        <h2 data-section-key="compact-week">6. Kompakti viikkonäkymä</h2>
         <div class="section-order-controls">
           <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
           <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
@@ -217,7 +203,7 @@
       </div>
 
       <div class="card" data-reorderable-section="1" data-section-title="Historia">
-        <h2 data-section-key="history">8. Historia</h2>
+        <h2 data-section-key="history">7. Historia</h2>
         <div class="section-order-controls">
           <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
           <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>

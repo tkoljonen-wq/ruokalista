@@ -23,7 +23,7 @@ There is no build step. The app is plain HTML/CSS/JS with ES modules loaded dire
 
 ## Architecture
 
-**No bundler, no framework, no npm dependencies.** Everything is vanilla JS ES modules with Firebase JS SDK loaded from `https://www.gstatic.com/firebasejs/10.12.2/`.
+**No bundler, no framework, no npm dependencies.** Everything is vanilla JS ES modules with Firebase JS SDK loaded from `https://www.gstatic.com/firebasejs/13.1.0/`.
 
 | File | Role |
 |------|------|
@@ -32,7 +32,6 @@ There is no build step. The app is plain HTML/CSS/JS with ES modules loaded dire
 | `index.html` | Single-page shell; all UI sections are `.card` divs |
 | `styles.css` | All styles |
 | `sw.js` | Service worker — network-first strategy |
-| `activate-tags.html` | One-off admin utility to bulk-set `active: true` on all tags |
 | `manifest.json` | PWA manifest |
 | `icon.svg` | SVG icon (favicon, extra manifest icon) |
 | `icons/` | PNG icons for the manifest: `icon-192.png`, `icon-512.png`, `icon-maskable.png` (full background, motif in safe zone). Required for Android Chrome WebAPK install |
@@ -56,12 +55,13 @@ A single `state` object in `app.js` holds all runtime data:
 
 ## Access Control
 
-Only two hardcoded email addresses (in `public/app.js`) are allowed past the auth screen. The same allowlist is enforced server-side in `firestore.rules` (verified email required) — keep the two lists in sync. Google Sign-In is the only auth method.
+The allowlist of two email addresses lives only in `firestore.rules` (verified email required); deletes are denied there. The client has no email list: after sign-in `hasDataAccess()` in `public/app.js` probes Firestore and signs out on `permission-denied`. Google Sign-In is the only auth method.
 
 ## Key Patterns
 
 - **No delete operations** — records are deactivated with `active: false`, never deleted from Firestore.
 - **Recipe linking** — foods can link to a recipe via `recipeId`. If not set, the app falls back to name-matching (`normalizeRecipeName`).
+- **Draft persistence** — `state.planner`, `state.shoppingListItems` and the plan name/day inputs are saved to `localStorage` key `mita-tanaan-syotaisiin-draft-v1` on every change and restored after sign-in.
 - **Section reordering** — card sections in `index.html` can be reordered by the user; order is persisted in `localStorage` under key `mita-tanaan-syotaisiin-section-order-manual-v1`.
 - **XSS protection** — all user/Firestore content rendered into HTML goes through `escapeHtml()`.
 - **Service worker** — network-first strategy: always fetches from network, caches on success, falls back to cache only when offline. After changes to `sw.js` or static assets, bump `CACHE_NAME` in `sw.js` so old caches are evicted.
