@@ -1,0 +1,68 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+"Mitä tänään syötäisiin" (What should we eat today) — a Finnish-language meal planning PWA. Users log in with Google, then manage foods, recipes, tags, and weekly meal plans. All data lives in Firestore. The app is deployed via Firebase Hosting.
+
+## Deployment
+
+```bash
+# From C:/ohjelmat/Mitä tänään syötäisiin/ (parent of public/)
+firebase deploy --only hosting           # app files
+firebase deploy --only firestore:rules   # security rules (firestore.rules)
+```
+
+To serve locally with Firebase emulator:
+```bash
+firebase serve --only hosting
+```
+
+There is no build step. The app is plain HTML/CSS/JS with ES modules loaded directly from CDN.
+
+## Architecture
+
+**No bundler, no framework, no npm dependencies.** Everything is vanilla JS ES modules with Firebase JS SDK loaded from `https://www.gstatic.com/firebasejs/10.12.2/`.
+
+| File | Role |
+|------|------|
+| `firebase-config.js` | Firebase app init; exports `auth`, `GoogleProvider`, `db` |
+| `app.js` | All application logic (~600+ lines): state, Firestore CRUD, UI rendering |
+| `index.html` | Single-page shell; all UI sections are `.card` divs |
+| `styles.css` | All styles |
+| `sw.js` | Service worker — network-first strategy |
+| `activate-tags.html` | One-off admin utility to bulk-set `active: true` on all tags |
+| `manifest.json` | PWA manifest |
+| `icon.svg` | Primary PWA icon (SVG, used for both `any` and `maskable` purposes) |
+
+## State Model
+
+A single `state` object in `app.js` holds all runtime data:
+- `state.tags` — array of tag name strings (loaded from Firestore `tags` collection)
+- `state.foods` — array of food objects `{id, name, tags[], recipeId, hasRecipe}`
+- `state.recipes` — array of recipe objects `{recipeId, name, active, ingredients, instructions, notes, source}`
+- `state.planner` — array of day-slot objects for the current plan being built
+- `state.plans` — recently saved plans (last 12)
+- `state.shoppingListItems` — current shopping list rows
+
+## Firestore Collections
+
+- `tags` — `{name, active, updatedAt}`
+- `foods` — `{name, active, tags[], recipeId, updatedAt}`
+- `recipes` — `{name, active, ingredients, instructions, notes, source, createdAt, updatedAt}`
+- `plans` — `{name, days[], createdAt}` where each day has `{weekday, foodId, foodName, recipeId, eaten}`
+
+## Access Control
+
+Only two hardcoded email addresses (in `public/app.js`) are allowed past the auth screen. The same allowlist is enforced server-side in `firestore.rules` (verified email required) — keep the two lists in sync. Google Sign-In is the only auth method.
+
+## Key Patterns
+
+- **No delete operations** — records are deactivated with `active: false`, never deleted from Firestore.
+- **Recipe linking** — foods can link to a recipe via `recipeId`. If not set, the app falls back to name-matching (`normalizeRecipeName`).
+- **Section reordering** — card sections in `index.html` can be reordered by the user; order is persisted in `localStorage` under key `mita-tanaan-syotaisiin-section-order-manual-v1`.
+- **XSS protection** — all user/Firestore content rendered into HTML goes through `escapeHtml()`.
+- **Service worker** — network-first strategy: always fetches from network, caches on success, falls back to cache only when offline. After changes to `sw.js` or static assets, bump `CACHE_NAME` in `sw.js` so old caches are evicted.
+- **PWA install prompt** — `beforeinstallprompt` is captured in a plain `<script>` block (not a module) in `index.html` so it fires before ES module code. Install buttons with class `.pwa-install-btn` are shown/hidden automatically. `icon.svg` is the primary icon (SVG, `sizes: "any"`); PNG icons are fallbacks.
+- **Manifest scope** — `start_url`, `scope`, and `id` are all `"/"`. The SW registration scope must also be `"/"` to match.
