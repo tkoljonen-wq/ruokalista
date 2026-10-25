@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Mitä tänään syötäisiin</title>
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ruokalista" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="authShell" class="auth-shell">
+    <div class="auth-card">
+      <h1>Mitä tänään syötäisiin</h1>
+      <div class="muted">Kirjaudu Google-tilillä käyttääksesi sovellusta.</div>
+      <div style="height:12px"></div>
+      <button id="loginBtn">Kirjaudu Googlella</button>
+      <div id="authStatus"></div>
+      <div style="height:12px"></div>
+      <button id="installBtnAuth" class="pwa-install-btn secondary" style="display:none" onclick="installPWA()">Asenna sovellus kotinäytölle</button>
+    </div>
+  </div>
+
+  <div id="appShell" style="display:none;">
+    <div class="wrap">
+      <div class="card">
+        <div class="row">
+          <div>
+            <h1>Mitä tänään syötäisiin</h1>
+            <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-05-12c</div>
+          </div>
+          <div>
+            <label>Käyttäjä</label>
+            <div id="userInfo" class="muted"></div>
+            <div style="height:8px"></div>
+            <button id="logoutBtn" class="secondary">Kirjaudu ulos</button>
+            <div style="height:8px"></div>
+            <button id="installBtnApp" class="pwa-install-btn secondary" style="display:none" onclick="installPWA()">Asenna sovellus kotinäytölle</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Ruokalistan asetukset">
+        <h2 data-section-key="settings">1. Ruokalistan asetukset</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div class="section-order-status" id="sectionOrderStatus"></div>
+
+        <div class="row">
+          <div>
+            <label for="daysCount">Monelleko päivälle?</label>
+            <input id="daysCount" type="number" min="1" max="14" value="7">
+          </div>
+          <div>
+            <label for="startWeekday">Ensimmäinen viikonpäivä</label>
+            <select id="startWeekday">
+              <option value="ma">ma</option>
+              <option value="ti">ti</option>
+              <option value="ke">ke</option>
+              <option value="to">to</option>
+              <option value="pe">pe</option>
+              <option value="la">la</option>
+              <option value="su">su</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:12px;">
+          <button id="buildBtn">Luo ruokalistarunko</button>
+          <button id="refreshBtn" class="secondary">Päivitä tiedot</button>
+        </div>
+        <div id="settingsStatus"></div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Reseptien tuonti">
+        <h2 data-section-key="import">2. Reseptien tuonti</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div class="small muted">Firebase-versiossa tuonti tehdään erillisillä tuontisivuilla.</div>
+        <div class="row" style="margin-top:12px;">
+          <button id="importRecipesBtn">Avaa reseptituonti</button>
+          <button id="importFoodsBtn" class="secondary">Avaa ruoka-/tagituonti</button>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <div class="editor-block"><strong>Nykyinen reseptimäärä:</strong> <span id="recipeCount">0</span></div>
+          <div class="editor-block"><strong>Nykyinen ruokamäärä:</strong> <span id="foodCount">0</span></div>
+        </div>
+        <div id="importStatus"></div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Reseptit">
+        <h2 data-section-key="recipes">3. Reseptit</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div class="row" style="align-items:end;">
+          <div><div class="small muted">Reseptien hallinta avautuu erikseen napin takaa.</div></div>
+          <div><button id="toggleRecipeManagerBtn" class="secondary">Reseptien hallinta</button></div>
+        </div>
+
+        <div id="recipeManagerPanel" style="display:none; margin-top:14px;">
+          <div class="row">
+            <div>
+              <label for="recipeSearchInput">Hae reseptiä</label>
+              <input id="recipeSearchInput" type="text" placeholder="Kirjoita reseptin nimi">
+            </div>
+            <div><label>&nbsp;</label><button id="createRecipeBtn">Uusi resepti</button></div>
+            <div><label>&nbsp;</label><button id="toggleInactiveRecipesBtn" class="secondary">Näytä passivoidut</button></div>
+            <div><label>&nbsp;</label><button id="refreshRecipesBtn" class="secondary">Päivitä reseptilista</button></div>
+          </div>
+          <div id="recipeTagFilter" class="tag-filter-row"></div>
+          <div class="small muted" style="margin-top:8px;">Muokkauksessa resepti säilyy samana tietueena. Passivointi poistaa reseptin aktiivikäytöstä.</div>
+          <div id="recipeManagerStatus"></div>
+          <div id="recipeManagerList" class="recipe-list"></div>
+        </div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Lisää uusi ruokalaji">
+        <h2 data-section-key="new-food">4. Lisää uusi ruokalaji</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div class="row">
+          <div>
+            <label for="newFoodName">Ruokalajin nimi</label>
+            <input id="newFoodName" type="text" placeholder="Esim. Kanawokki">
+          </div>
+          <div>
+            <label>&nbsp;</label>
+            <button id="addFoodBtn">Lisää ruokalaji</button>
+          </div>
+        </div>
+        <div class="small muted" style="margin-top:8px;">Jos samalla nimellä löytyy resepti, ohjelma linkittää sen automaattisesti ruokalajiin.</div>
+        <div id="addFoodStatus"></div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Tagien hallinta">
+        <h2 data-section-key="tags">5. Tagien hallinta</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div class="row">
+          <div class="editor-block">
+            <h3>Lisää uusi tagi</h3>
+            <label for="newTagName">Tagin nimi</label>
+            <input id="newTagName" type="text" placeholder="Esim. arkiruoka">
+            <label for="newTagDescription">Kuvaus</label>
+            <input id="newTagDescription" type="text" placeholder="Valinnainen kuvaus">
+            <div style="margin-top:12px;"><button id="addTagBtn">Lisää tagi</button></div>
+          </div>
+          <div class="editor-block">
+            <h3>Liitä tageja ruokaan</h3>
+            <label for="foodTagEditorSelect">Ruokalaji</label>
+            <select id="foodTagEditorSelect"></select>
+            <label>Valitse tagit</label>
+            <div id="foodEditorTagChips" class="chips"></div>
+            <div style="margin-top:12px;"><button id="saveFoodTagsBtn">Tallenna ruoan tagit</button></div>
+          </div>
+        </div>
+        <div id="tagEditorStatus"></div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Ruokalistan suunnittelu">
+        <h2 data-section-key="planner">6. Ruokalistan suunnittelu</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <label for="planName">Ruokalistan nimi</label>
+        <input id="planName" type="text" placeholder="Esim. Ensi viikon ruoat">
+        <div id="plannerArea"></div>
+        <div class="row" style="margin-top:12px;">
+          <button id="savePlanBtn">Tallenna ruokalista</button>
+          <button id="clearPlanBtn" class="secondary">Tyhjennä valinnat</button>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <button id="buildShoppingListBtn" class="ghost">Luo ostoslista</button>
+          <button id="copyShoppingListBtn" class="secondary">Kopioi lista leikepöydälle</button>
+        </div>
+        <div class="shopping-list-box">
+          <h3 style="margin-bottom:8px;">Ostoslista</h3>
+          <div class="small muted">Lista muodostetaan nykyisen ruokalistasuunnitelman reseptien ainesosista. Voit muokata rivejä ja poistaa tuotteita ennen kopiointia.</div>
+          <div id="shoppingListMeta" class="shopping-list-meta"></div>
+          <div id="shoppingListArea" class="shopping-list-items"></div>
+          <div id="shoppingListEmpty" class="shopping-list-empty">Ostoslista ilmestyy tähän, kun painat “Luo ostoslista”.</div>
+          <div class="row" style="margin-top:12px;">
+            <button id="addShoppingItemBtn" class="secondary">Lisää rivi käsin</button>
+            <button id="clearShoppingListBtn" class="secondary">Tyhjennä ostoslista</button>
+          </div>
+          <div id="shoppingListStatus"></div>
+        </div>
+        <div id="saveStatus"></div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Kompakti viikkonäkymä">
+        <h2 data-section-key="compact-week">7. Kompakti viikkonäkymä</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div id="compactWeekView" class="week-grid"></div>
+      </div>
+
+      <div class="card" data-reorderable-section="1" data-section-title="Historia">
+        <h2 data-section-key="history">8. Historia</h2>
+        <div class="section-order-controls">
+          <button type="button" class="secondary section-move-up" onclick="moveSection(this, -1)">↑ Siirrä ylemmäs</button>
+          <button type="button" class="secondary section-move-down" onclick="moveSection(this, 1)">↓ Siirrä alemmas</button>
+        </div>
+        <div id="historyArea"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="recipeModal" class="modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="recipeModalTitle">Resepti</h2>
+          <div id="recipeModalMeta" class="tagline"></div>
+        </div>
+        <button id="closeRecipeModalBtn" class="secondary">Sulje</button>
+      </div>
+
+      <div class="modal-actions">
+        <button id="editRecipeBtn" class="ghost">Muokkaa</button>
+        <button id="restoreRecipeBtn" class="secondary" style="display:none;">Palauta aktiiviseksi</button>
+        <button id="archiveRecipeBtn" class="danger">Passivoi resepti</button>
+      </div>
+
+      <div id="recipeViewMode">
+        <h3>Ainekset</h3>
+        <div id="recipeIngredients" class="recipe-block"></div>
+        <div style="height:12px"></div>
+        <h3>Valmistus</h3>
+        <div id="recipeInstructions" class="recipe-block"></div>
+        <div style="height:12px"></div>
+        <h3>Huomiot</h3>
+        <div id="recipeNotes" class="recipe-block"></div>
+      </div>
+
+      <div id="recipeEditMode" style="display:none;">
+        <label for="editRecipeName">Nimi</label>
+        <input id="editRecipeName" type="text">
+        <label for="editRecipeSource">Lähde</label>
+        <input id="editRecipeSource" type="text" placeholder="Esim. Oma resepti">
+        <label for="editRecipeIngredients">Ainekset</label>
+        <textarea id="editRecipeIngredients"></textarea>
+        <label for="editRecipeInstructions">Valmistus</label>
+        <textarea id="editRecipeInstructions"></textarea>
+        <label for="editRecipeNotes">Huomiot</label>
+        <textarea id="editRecipeNotes"></textarea>
+        <div class="modal-actions" style="margin-top:14px; margin-bottom:0;">
+          <button id="cancelRecipeEditBtn" class="secondary">Peruuta</button>
+          <button id="saveRecipeBtn">Tallenna muutokset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // PWA install prompt — must run as regular script (not module) to capture
+    // the beforeinstallprompt event before any module code runs.
+    let _pwaPrompt = null;
+
+    window.addEventListener("beforeinstallprompt", e => {
+      e.preventDefault();
+      _pwaPrompt = e;
+      document.querySelectorAll(".pwa-install-btn").forEach(btn => {
+        btn.style.display = "";
+      });
+    });
+
+    window.addEventListener("appinstalled", () => {
+      _pwaPrompt = null;
+      document.querySelectorAll(".pwa-install-btn").forEach(btn => {
+        btn.style.display = "none";
+      });
+    });
+
+    function installPWA() {
+      if (!_pwaPrompt) return;
+      _pwaPrompt.prompt();
+      _pwaPrompt.userChoice.then(() => {
+        _pwaPrompt = null;
+        document.querySelectorAll(".pwa-install-btn").forEach(btn => {
+          btn.style.display = "none";
+        });
+      });
+    }
+  </script>
+
+  <script type="module" src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", async () => {
+        try {
+          await navigator.serviceWorker.register("./sw.js", { scope: "/" });
+        } catch (err) {
+          console.error("Service worker -rekisteröinti epäonnistui:", err);
+        }
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,1248 @@
+import { auth, db, GoogleProvider } from "./firebase-config.js";
+import {
+  signInWithPopup,
+  onAuthStateChanged,
+  signOut
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  addDoc,
+  updateDoc,
+  query,
+  orderBy,
+  serverTimestamp,
+  limit
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const allowedUsers = ["tkoljonen@gmail.com", "koljonen.pia@gmail.com"];
+
+const state = {
+  tags: [],
+  foods: [],
+  recipes: [],
+  planner: [],
+  weekdays: ["ma", "ti", "ke", "to", "pe", "la", "su"],
+  plans: [],
+  selectedEditorFoodId: null,
+  editorSelectedTags: [],
+  recipeSearch: "",
+  recipeTagFilter: [],
+  currentRecipe: null,
+  modalMode: "view",
+  recipeManagerOpen: false,
+  includeInactiveRecipes: false,
+  isCreatingRecipe: false,
+  shoppingListItems: []
+};
+
+const SECTION_ORDER_STORAGE_KEY = "mita-tanaan-syotaisiin-section-order-manual-v1";
+const DEFAULT_SECTION_ORDER = ["settings","import","recipes","new-food","tags","planner","compact-week","history"];
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function setStatus(elId, text, ok = true) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.innerHTML = text ? `<div class="status ${ok ? "ok" : "err"}">${escapeHtml(text)}</div>` : "";
+}
+
+function normalizeText(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function normalizeRecipeName(value) {
+  return normalizeText(value)
+    .replace(/\s+/g, " ")
+    .replace(/[.,:;!?()\[\]{}]/g, "")
+    .trim();
+}
+
+function safeDateString(value) {
+  if (!value) return "";
+  try {
+    const d = value?.toDate ? value.toDate() : new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("fi-FI");
+  } catch {
+    return "";
+  }
+}
+
+function weekdaySequence(start, count) {
+  const startIndex = state.weekdays.indexOf(start);
+  const result = [];
+  for (let i = 0; i < count; i++) result.push(state.weekdays[(startIndex + i) % 7]);
+  return result;
+}
+
+function splitTagsString(value) {
+  return String(value ?? "").split(/[;,]/).map(v => v.trim()).filter(Boolean);
+}
+
+async function signIn() {
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
+  if (isStandalone) {
+    setStatus("authStatus", "Kirjautuminen avautuu Chrome-välilehteen. Kirjaudu siellä — tämä sovellus päivittyy automaattisesti.");
+    window.open("./login.html", "_blank");
+    return;
+  }
+  try {
+    await signInWithPopup(auth, GoogleProvider);
+  } catch (err) {
+    setStatus("authStatus", err.message || "Kirjautuminen epäonnistui", false);
+  }
+}
+
+async function signOutUser() {
+  await signOut(auth);
+}
+
+async function loadTagsFromFirestore() {
+  const snap = await getDocs(collection(db, "tags"));
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .filter(tag => tag.active !== false && tag.name)
+    .map(tag => String(tag.name).trim())
+    .sort((a, b) => a.localeCompare(b, "fi"));
+}
+
+async function loadRecipesFromFirestore(includeInactive = false) {
+  const snap = await getDocs(collection(db, "recipes"));
+  return snap.docs
+    .map(d => ({ recipeId: d.id, ...d.data() }))
+    .filter(r => r.name)
+    .filter(r => includeInactive ? true : r.active !== false)
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), "fi"));
+}
+
+async function loadFoodsFromFirestore() {
+  const snap = await getDocs(collection(db, "foods"));
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .filter(food => food.active !== false && food.name)
+    .map(food => ({
+      id: food.id,
+      name: String(food.name).trim(),
+      tags: Array.isArray(food.tags) ? food.tags : splitTagsString(food.tags),
+      recipeId: String(food.recipeId || "").trim(),
+      hasRecipe: !!String(food.recipeId || "").trim()
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, "fi"));
+}
+
+async function loadPlansFromFirestore(limitCount = 12) {
+  const snap = await getDocs(query(collection(db, "plans"), orderBy("createdAt", "desc"), limit(limitCount)));
+  return snap.docs.map(d => ({ planId: d.id, ...d.data() }));
+}
+
+async function loadInitFromFirestore() {
+  setStatus("settingsStatus", "Ladataan tietoja...");
+  try {
+    state.tags = await loadTagsFromFirestore();
+    state.recipes = await loadRecipesFromFirestore(state.includeInactiveRecipes);
+    state.foods = await loadFoodsFromFirestore();
+    state.plans = await loadPlansFromFirestore(12);
+
+    if (!state.tags.length) {
+      const tagSet = new Set();
+      state.foods.forEach(food => {
+        (food.tags || []).forEach(tag => {
+          const clean = String(tag || "").trim();
+          if (clean) tagSet.add(clean);
+        });
+      });
+      state.tags = [...tagSet].sort((a, b) => a.localeCompare(b, "fi"));
+    }
+
+    document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+    document.getElementById("foodCount").textContent = String(state.foods.length || 0);
+
+    syncRecipeManagerUi();
+    renderRecipeManager();
+    renderFoodEditor();
+    renderPlanner();
+    renderCompactWeek();
+    renderShoppingList();
+    renderHistory();
+
+    setStatus(
+      "settingsStatus",
+      `Ladattu: ${state.recipes.length} reseptiä, ${state.foods.length} ruokaa, ${state.tags.length} tagia.`
+    );
+  } catch (err) {
+    console.error(err);
+    setStatus("settingsStatus", err.message || "Alustus epäonnistui", false);
+  }
+}
+
+async function getRecipeByIdOrFood(recipeId, foodId) {
+  if (recipeId) {
+    const direct = await getDoc(doc(db, "recipes", String(recipeId)));
+    if (direct.exists()) return { recipeId: direct.id, ...direct.data() };
+  }
+  if (foodId) {
+    const foodRef = await getDoc(doc(db, "foods", String(foodId)));
+    if (foodRef.exists()) {
+      const food = foodRef.data();
+      const linkedRecipeId = String(food.recipeId || "").trim();
+      if (linkedRecipeId) {
+        const linked = await getDoc(doc(db, "recipes", linkedRecipeId));
+        if (linked.exists()) return { recipeId: linked.id, ...linked.data() };
+      }
+      const match = state.recipes.find(r => normalizeRecipeName(r.name) === normalizeRecipeName(food.name));
+      if (match) return match;
+    }
+  }
+  return null;
+}
+
+function buildPlanner() {
+  const daysCount = Math.max(1, Math.min(14, Number(document.getElementById("daysCount").value || 7)));
+  const startWeekday = document.getElementById("startWeekday").value;
+  const seq = weekdaySequence(startWeekday, daysCount);
+  state.planner = seq.map((weekday, i) => ({
+    sequence: i + 1,
+    weekday,
+    filterTags: [],
+    foodId: "",
+    foodName: "",
+    tags: [],
+    recipeId: "",
+    hasRecipe: false,
+    eaten: false
+  }));
+  renderPlanner();
+  renderCompactWeek();
+  clearShoppingList();
+  setStatus("saveStatus", "");
+}
+
+function getFilteredFoodsForRow(row) {
+  if (!row.filterTags || row.filterTags.length === 0) return [...state.foods];
+  return state.foods.filter(food => row.filterTags.every(tag => (food.tags || []).includes(tag)));
+}
+
+function renderPlanner() {
+  const area = document.getElementById("plannerArea");
+  if (!state.planner.length) {
+    area.innerHTML = '<div class="muted">Luo ensin ruokalistarunko.</div>';
+    return;
+  }
+
+  area.innerHTML = "";
+  state.planner.forEach((row, rowIndex) => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "planner-row";
+
+    const filterChips = state.tags.map(tag => `
+      <button class="chip ${row.filterTags.includes(tag) ? "active" : ""}" data-row-tag="${rowIndex}" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</button>
+    `).join("");
+
+    const filteredFoods = getFilteredFoodsForRow(row);
+    const foodsHtml = filteredFoods.map(food => {
+      const tagsText = food.tags.length ? ` <span class="tagline">(${escapeHtml(food.tags.join(", "))})</span>` : "";
+      const recipeText = food.hasRecipe ? ` <span class="tagline">[resepti]</span>` : "";
+      return `
+        <div class="food-item"
+             data-row="${rowIndex}"
+             data-food-id="${escapeHtml(food.id)}"
+             data-food-name="${escapeHtml(food.name)}"
+             data-food-tags="${escapeHtml(JSON.stringify(food.tags))}"
+             data-recipe-id="${escapeHtml(food.recipeId || "") }"
+             data-has-recipe="${food.hasRecipe ? "1" : "0"}">
+          <strong>${escapeHtml(food.name)}</strong>${tagsText}${recipeText}
+        </div>
+      `;
+    }).join("");
+
+    const selectedText = row.foodName ? `
+      <div class="selected">
+        Valittu: ${escapeHtml(row.foodName)}
+        ${row.tags.length ? `<div class="tagline">${escapeHtml(row.tags.join(", "))}</div>` : ""}
+        <div class="selected-actions">
+          ${(row.recipeId || row.foodId) ? `<button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(row.recipeId || "")}" data-food-id="${escapeHtml(row.foodId || "")}">Näytä resepti</button>` : ""}
+          <button class="secondary clear-row-btn" data-clear-row="${rowIndex}">Nollaa tämän päivän valinta</button>
+        </div>
+      </div>` : "";
+
+    wrapper.innerHTML = `
+      <div class="planner-row-top">
+        <div class="planner-order">
+          <div class="planner-number">${rowIndex + 1}</div>
+          <div class="weekday">${escapeHtml(row.weekday)}</div>
+        </div>
+      </div>
+      <label>Tämän päivän tagisuodatus</label>
+      <div class="chips">${filterChips || '<div class="muted">Ei tageja</div>'}</div>
+      <label>Valitse listalta</label>
+      <div class="food-list">${foodsHtml || '<div class="muted">Ei ruokia valituilla tageilla.</div>'}</div>
+      <label>Käsin kirjoitettu vaihtoehto</label>
+      <div class="row">
+        <input type="text" placeholder="Kirjoita ruokalaji" id="manualFood_${rowIndex}">
+        <button class="ghost" data-manual-row="${rowIndex}">Käytä tätä</button>
+      </div>
+      ${selectedText}
+    `;
+    area.appendChild(wrapper);
+  });
+
+  document.querySelectorAll("[data-row-tag]").forEach(btn => {
+    btn.onclick = () => {
+      const rowIndex = Number(btn.dataset.rowTag);
+      const tag = btn.dataset.tag;
+      const row = state.planner[rowIndex];
+      if (row.filterTags.includes(tag)) row.filterTags = row.filterTags.filter(t => t !== tag);
+      else row.filterTags.push(tag);
+      renderPlanner();
+    };
+  });
+
+  document.querySelectorAll(".food-item").forEach(el => {
+    el.onclick = () => {
+      const rowIndex = Number(el.dataset.row);
+      state.planner[rowIndex].foodId = String(el.dataset.foodId || "");
+      state.planner[rowIndex].foodName = el.dataset.foodName || "";
+      try {
+        state.planner[rowIndex].tags = JSON.parse(el.dataset.foodTags || "[]");
+      } catch {
+        state.planner[rowIndex].tags = [];
+      }
+      state.planner[rowIndex].recipeId = el.dataset.recipeId || "";
+      state.planner[rowIndex].hasRecipe = el.dataset.hasRecipe === "1";
+      renderPlanner();
+      renderCompactWeek();
+    };
+  });
+
+  document.querySelectorAll("[data-manual-row]").forEach(btn => {
+    btn.onclick = () => {
+      const rowIndex = Number(btn.dataset.manualRow);
+      const input = document.getElementById(`manualFood_${rowIndex}`);
+      const value = (input.value || "").trim();
+      if (!value) {
+        setStatus("saveStatus", "Kirjoita ruokalaji ennen valintaa.", false);
+        return;
+      }
+      state.planner[rowIndex].foodId = "";
+      state.planner[rowIndex].foodName = value;
+      state.planner[rowIndex].tags = [];
+      state.planner[rowIndex].recipeId = "";
+      state.planner[rowIndex].hasRecipe = false;
+      renderPlanner();
+      renderCompactWeek();
+      setStatus("saveStatus", "");
+    };
+  });
+
+  document.querySelectorAll("[data-clear-row]").forEach(btn => {
+    btn.onclick = () => {
+      const rowIndex = Number(btn.dataset.clearRow);
+      state.planner[rowIndex].foodId = "";
+      state.planner[rowIndex].foodName = "";
+      state.planner[rowIndex].tags = [];
+      state.planner[rowIndex].recipeId = "";
+      state.planner[rowIndex].hasRecipe = false;
+      const input = document.getElementById(`manualFood_${rowIndex}`);
+      if (input) input.value = "";
+      renderPlanner();
+      renderCompactWeek();
+      setStatus("saveStatus", "Päivän valinta nollattu.");
+    };
+  });
+
+  bindRecipeButtons();
+}
+
+function renderCompactWeek() {
+  const area = document.getElementById("compactWeekView");
+  if (!state.planner.length) {
+    area.innerHTML = '<div class="muted">Viikkonäkymä ilmestyy tähän, kun luot ruokalistarungon.</div>';
+    return;
+  }
+  area.innerHTML = state.planner.map((row, index) => `
+    <div class="week-cell">
+      <h4>${index + 1}. ${escapeHtml(row.weekday)}</h4>
+      <div class="week-food">${escapeHtml(row.foodName || "—")}</div>
+      ${row.tags && row.tags.length ? `<div class="tagline">${escapeHtml(row.tags.join(", "))}</div>` : ""}
+      ${row.hasRecipe || row.recipeId || row.foodId ? `<button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(row.recipeId || "")}" data-food-id="${escapeHtml(row.foodId || "")}">Näytä resepti</button>` : ""}
+    </div>
+  `).join("");
+  bindRecipeButtons();
+}
+
+function formatRecipeMeta(recipe) {
+  const parts = [];
+  if (recipe.source) parts.push(recipe.source);
+  if (recipe.active === false) parts.push("passivoitu");
+  return parts.join(" • ");
+}
+
+function syncRecipeManagerUi() {
+  const panel = document.getElementById("recipeManagerPanel");
+  const toggleBtn = document.getElementById("toggleRecipeManagerBtn");
+  const inactiveBtn = document.getElementById("toggleInactiveRecipesBtn");
+  if (panel) panel.style.display = state.recipeManagerOpen ? "" : "none";
+  if (toggleBtn) toggleBtn.textContent = state.recipeManagerOpen ? "Sulje reseptien hallinta" : "Reseptien hallinta";
+  if (inactiveBtn) inactiveBtn.textContent = state.includeInactiveRecipes ? "Piilota passivoidut" : "Näytä passivoidut";
+}
+
+function renderRecipeManager() {
+  syncRecipeManagerUi();
+  const area = document.getElementById("recipeManagerList");
+  if (!area || !state.recipeManagerOpen) return;
+
+  // Renderöi tag-suodatinnapit
+  const tagFilterContainer = document.getElementById("recipeTagFilter");
+  if (tagFilterContainer) {
+    const activeTags = new Set(state.recipeTagFilter);
+    tagFilterContainer.innerHTML = state.tags.map(tag =>
+      `<button class="tag-filter-btn${activeTags.has(tag) ? " active" : ""}" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</button>`
+    ).join("");
+    tagFilterContainer.querySelectorAll(".tag-filter-btn").forEach(btn => {
+      btn.onclick = () => {
+        const t = btn.dataset.tag;
+        if (state.recipeTagFilter.includes(t)) {
+          state.recipeTagFilter = state.recipeTagFilter.filter(x => x !== t);
+        } else {
+          state.recipeTagFilter = [...state.recipeTagFilter, t];
+        }
+        renderRecipeManager();
+      };
+    });
+  }
+
+  const term = normalizeText(state.recipeSearch || "");
+
+  // Kerää reseptiIdt joilla on valitut tagit
+  let allowedRecipeIds = null;
+  if (state.recipeTagFilter.length > 0) {
+    allowedRecipeIds = new Set();
+    state.foods.forEach(food => {
+      const foodTags = food.tags || [];
+      if (!state.recipeTagFilter.every(t => foodTags.includes(t))) return;
+      // Ensin yritetään recipeId:llä, sitten nimellä jos ID ei täsmää
+      const byId = food.recipeId ? state.recipes.find(r => r.recipeId === food.recipeId) : null;
+      const match = byId || state.recipes.find(r => normalizeRecipeName(r.name) === normalizeRecipeName(food.name));
+      if (match) allowedRecipeIds.add(match.recipeId);
+    });
+  }
+
+  const filtered = state.recipes.filter(recipe => {
+    if (term && !normalizeText(recipe.name).includes(term)) return false;
+    if (allowedRecipeIds !== null && !allowedRecipeIds.has(recipe.recipeId)) return false;
+    return true;
+  });
+  document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+  if (!filtered.length) {
+    area.innerHTML = `<div class="recipe-empty">${state.includeInactiveRecipes ? "Hakuehdolla ei löytynyt reseptejä." : "Hakuehdolla ei löytynyt aktiivisia reseptejä."}</div>`;
+    return;
+  }
+  area.innerHTML = filtered.map(recipe => `
+    <div class="recipe-list-item">
+      <div>
+        <h3>${escapeHtml(recipe.name || "Nimetön resepti")}</h3>
+      </div>
+      <div class="recipe-list-actions">
+        <button class="ghost open-recipe-btn" data-recipe-id="${escapeHtml(recipe.recipeId || "")}">Avaa</button>
+        <button class="secondary quick-edit-recipe-btn" data-recipe-id="${escapeHtml(recipe.recipeId || "")}">Muokkaa</button>
+        ${recipe.active === false ? `<button class="secondary restore-recipe-btn" data-recipe-id="${escapeHtml(recipe.recipeId || "")}">Palauta</button>` : ""}
+      </div>
+    </div>
+  `).join("");
+
+  document.querySelectorAll(".open-recipe-btn").forEach(btn => btn.onclick = async () => openRecipeById(btn.dataset.recipeId, "view"));
+  document.querySelectorAll(".quick-edit-recipe-btn").forEach(btn => btn.onclick = async () => openRecipeById(btn.dataset.recipeId, "edit"));
+  document.querySelectorAll(".restore-recipe-btn").forEach(btn => btn.onclick = async () => restoreRecipe(btn.dataset.recipeId || ""));
+}
+
+function setRecipeModalMode(mode) {
+  state.modalMode = mode === "edit" ? "edit" : "view";
+  document.getElementById("recipeViewMode").style.display = state.modalMode === "view" ? "" : "none";
+  document.getElementById("recipeEditMode").style.display = state.modalMode === "edit" ? "" : "none";
+  document.getElementById("editRecipeBtn").style.display = (!state.isCreatingRecipe && state.modalMode === "view") ? "" : "none";
+  document.getElementById("archiveRecipeBtn").style.display = (state.currentRecipe && !state.isCreatingRecipe && state.currentRecipe.active !== false) ? "" : "none";
+  document.getElementById("restoreRecipeBtn").style.display = (state.currentRecipe && !state.isCreatingRecipe && state.currentRecipe.active === false) ? "" : "none";
+  document.getElementById("saveRecipeBtn").textContent = state.isCreatingRecipe ? "Luo resepti" : "Tallenna muutokset";
+}
+
+function populateRecipeModal(recipe) {
+  state.currentRecipe = recipe;
+  document.getElementById("recipeModalTitle").textContent = recipe.name || "Resepti";
+  document.getElementById("recipeModalMeta").textContent = formatRecipeMeta(recipe);
+  document.getElementById("recipeIngredients").textContent = recipe.ingredients || "Ei aineksia.";
+  document.getElementById("recipeInstructions").textContent = recipe.instructions || "Ei valmistusohjetta.";
+  document.getElementById("recipeNotes").textContent = recipe.notes || "Ei huomioita.";
+
+  document.getElementById("editRecipeName").value = recipe.name || "";
+  document.getElementById("editRecipeSource").value = recipe.source || "";
+  document.getElementById("editRecipeIngredients").value = recipe.ingredients || "";
+  document.getElementById("editRecipeInstructions").value = recipe.instructions || "";
+  document.getElementById("editRecipeNotes").value = recipe.notes || "";
+}
+
+function startCreateRecipe() {
+  state.isCreatingRecipe = true;
+  populateRecipeModal({ recipeId: "", name: "", ingredients: "", instructions: "", notes: "", source: "Lisätty käyttöliittymässä", active: true });
+  document.getElementById("recipeModalTitle").textContent = "Uusi resepti";
+  document.getElementById("recipeModalMeta").textContent = "Täytä reseptin tiedot";
+  setRecipeModalMode("edit");
+  document.getElementById("recipeModal").classList.add("open");
+}
+
+async function openRecipeById(recipeId, mode = "view") {
+  try {
+    const recipe = await getRecipeByIdOrFood(recipeId, "");
+    if (!recipe) {
+      setStatus("recipeManagerStatus", "Reseptiä ei löytynyt.", false);
+      return;
+    }
+    state.isCreatingRecipe = false;
+    populateRecipeModal(recipe);
+    setRecipeModalMode(mode);
+    document.getElementById("recipeModal").classList.add("open");
+  } catch (err) {
+    setStatus("recipeManagerStatus", err.message || "Reseptin haku epäonnistui", false);
+  }
+}
+
+async function refreshRecipes() {
+  try {
+    state.recipes = await loadRecipesFromFirestore(state.includeInactiveRecipes);
+    document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+    renderRecipeManager();
+  } catch (err) {
+    setStatus("recipeManagerStatus", err.message || "Reseptilistan päivitys epäonnistui", false);
+  }
+}
+
+async function createRecipeInFirestore(payload) {
+  const recipeId = crypto.randomUUID();
+  await setDoc(doc(db, "recipes", recipeId), {
+    recipeId,
+    name: payload.name,
+    normalizedName: normalizeRecipeName(payload.name),
+    ingredients: payload.ingredients || "",
+    instructions: payload.instructions || "",
+    notes: payload.notes || "",
+    source: payload.source || "Lisätty käyttöliittymässä",
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  // Luo vastaava ruoka foods-kokoelmaan, jos samannimistä ei vielä ole
+  const foodsSnap = await getDocs(collection(db, "foods"));
+  const exists = foodsSnap.docs.some(d => normalizeText(d.data().name) === normalizeText(payload.name));
+  if (!exists) {
+    await addDoc(collection(db, "foods"), {
+      name: payload.name,
+      tags: [],
+      recipeId,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  return getRecipeByIdOrFood(recipeId, "");
+}
+
+async function updateRecipeInFirestore(recipeId, payload) {
+  await updateDoc(doc(db, "recipes", recipeId), {
+    name: payload.name,
+    normalizedName: normalizeRecipeName(payload.name),
+    ingredients: payload.ingredients || "",
+    instructions: payload.instructions || "",
+    notes: payload.notes || "",
+    source: payload.source || "Muokattu käyttöliittymässä",
+    active: true,
+    updatedAt: serverTimestamp()
+  });
+  return getRecipeByIdOrFood(recipeId, "");
+}
+
+async function archiveRecipeInFirestore(recipeId) {
+  await updateDoc(doc(db, "recipes", recipeId), { active: false, updatedAt: serverTimestamp() });
+}
+
+async function restoreRecipeInFirestore(recipeId) {
+  await updateDoc(doc(db, "recipes", recipeId), { active: true, updatedAt: serverTimestamp() });
+  return getRecipeByIdOrFood(recipeId, "");
+}
+
+async function saveRecipeEdits() {
+  const payload = {
+    name: (document.getElementById("editRecipeName").value || "").trim(),
+    source: (document.getElementById("editRecipeSource").value || "").trim(),
+    ingredients: document.getElementById("editRecipeIngredients").value || "",
+    instructions: document.getElementById("editRecipeInstructions").value || "",
+    notes: document.getElementById("editRecipeNotes").value || ""
+  };
+  if (!payload.name) {
+    setStatus("recipeManagerStatus", "Reseptin nimi puuttuu.", false);
+    return;
+  }
+  try {
+    if (state.isCreatingRecipe) {
+      const created = await createRecipeInFirestore(payload);
+      state.isCreatingRecipe = false;
+      state.recipes = await loadRecipesFromFirestore(state.includeInactiveRecipes);
+      state.foods = await loadFoodsFromFirestore();
+      document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+
+      if (!created) {
+        document.getElementById("recipeModal").classList.remove("open");
+        renderRecipeManager();
+        renderFoodEditor();
+        renderPlanner();
+        renderCompactWeek();
+        renderHistory();
+        setStatus("recipeManagerStatus", "Resepti luotiin, mutta sitä ei saatu ladattua heti. Päivitä reseptilista.");
+        return;
+      }
+
+      populateRecipeModal(created);
+      setRecipeModalMode("view");
+      renderRecipeManager();
+      renderFoodEditor();
+      renderPlanner();
+      renderCompactWeek();
+      renderHistory();
+      setStatus("recipeManagerStatus", "Resepti luotu.");
+      return;
+    }
+
+    if (!state.currentRecipe?.recipeId) {
+      setStatus("recipeManagerStatus", "Avaa ensin resepti muokattavaksi.", false);
+      return;
+    }
+
+    const updated = await updateRecipeInFirestore(state.currentRecipe.recipeId, payload);
+    state.recipes = await loadRecipesFromFirestore(state.includeInactiveRecipes);
+    state.foods = await loadFoodsFromFirestore();
+    document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+    populateRecipeModal(updated);
+    setRecipeModalMode("view");
+    renderRecipeManager();
+    renderFoodEditor();
+    renderPlanner();
+    renderCompactWeek();
+    renderHistory();
+    setStatus("recipeManagerStatus", "Resepti tallennettu.");
+  } catch (err) {
+    console.error(err);
+    setStatus("recipeManagerStatus", err.message || "Reseptin tallennus epäonnistui", false);
+  }
+}
+
+async function archiveCurrentRecipe() {
+  if (!state.currentRecipe?.recipeId) {
+    setStatus("recipeManagerStatus", "Avaa ensin resepti.", false);
+    return;
+  }
+  if (!window.confirm(`Passivoidaanko resepti "${state.currentRecipe.name}"?`)) return;
+  try {
+    await archiveRecipeInFirestore(state.currentRecipe.recipeId);
+    state.recipes = await loadRecipesFromFirestore(state.includeInactiveRecipes);
+    document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+    document.getElementById("recipeModal").classList.remove("open");
+    renderRecipeManager();
+    renderPlanner();
+    renderCompactWeek();
+    renderHistory();
+    setStatus("recipeManagerStatus", "Resepti passivoitu.");
+  } catch (err) {
+    setStatus("recipeManagerStatus", err.message || "Reseptin passivointi epäonnistui", false);
+  }
+}
+
+async function restoreRecipe(recipeId) {
+  const targetId = recipeId || state.currentRecipe?.recipeId || "";
+  if (!targetId) {
+    setStatus("recipeManagerStatus", "Reseptiä ei löytynyt palautusta varten.", false);
+    return;
+  }
+  try {
+    const restored = await restoreRecipeInFirestore(targetId);
+    state.recipes = await loadRecipesFromFirestore(state.includeInactiveRecipes);
+    document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+    if (state.currentRecipe?.recipeId === targetId && restored) {
+      state.isCreatingRecipe = false;
+      populateRecipeModal(restored);
+      setRecipeModalMode("view");
+    }
+    renderRecipeManager();
+    renderPlanner();
+    renderCompactWeek();
+    renderHistory();
+    setStatus("recipeManagerStatus", "Resepti palautettu aktiiviseksi.");
+  } catch (err) {
+    setStatus("recipeManagerStatus", err.message || "Reseptin palautus epäonnistui", false);
+  }
+}
+
+async function addFoodToFirestore(foodName) {
+  const foodsSnap = await getDocs(collection(db, "foods"));
+  const existing = foodsSnap.docs.find(d => normalizeText(d.data().name) === normalizeText(foodName));
+  if (existing) throw new Error("Ruokalaji on jo olemassa.");
+  const recipeMatch = state.recipes.find(r => normalizeRecipeName(r.name) === normalizeRecipeName(foodName));
+  const ref = await addDoc(collection(db, "foods"), {
+    name: foodName,
+    tags: [],
+    recipeId: recipeMatch?.recipeId || "",
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  return ref.id;
+}
+
+async function addFood() {
+  const foodName = (document.getElementById("newFoodName").value || "").trim();
+  if (!foodName) {
+    setStatus("addFoodStatus", "Kirjoita ruokalajin nimi.", false);
+    return;
+  }
+  try {
+    await addFoodToFirestore(foodName);
+    document.getElementById("newFoodName").value = "";
+    state.foods = await loadFoodsFromFirestore();
+    document.getElementById("foodCount").textContent = String(state.foods.length || 0);
+    renderFoodEditor();
+    renderPlanner();
+    setStatus("addFoodStatus", "Ruokalaji lisätty.");
+  } catch (err) {
+    setStatus("addFoodStatus", err.message || "Ruokalajin lisäys epäonnistui", false);
+  }
+}
+
+async function addTagToFirestore(tagName, description) {
+  await setDoc(doc(db, "tags", tagName.trim()), {
+    name: tagName.trim(),
+    description: description.trim(),
+    active: true,
+    createdAt: serverTimestamp()
+  }, { merge: true });
+}
+
+async function addTag() {
+  const tagName = (document.getElementById("newTagName").value || "").trim();
+  const description = (document.getElementById("newTagDescription").value || "").trim();
+  if (!tagName) {
+    setStatus("tagEditorStatus", "Kirjoita tagin nimi.", false);
+    return;
+  }
+  try {
+    await addTagToFirestore(tagName, description);
+    document.getElementById("newTagName").value = "";
+    document.getElementById("newTagDescription").value = "";
+    state.tags = await loadTagsFromFirestore();
+    renderFoodEditor();
+    renderPlanner();
+    setStatus("tagEditorStatus", "Tagi lisätty.");
+  } catch (err) {
+    setStatus("tagEditorStatus", err.message || "Tagin lisäys epäonnistui", false);
+  }
+}
+
+function renderFoodEditor() {
+  const select = document.getElementById("foodTagEditorSelect");
+  select.innerHTML = state.foods.map(food => `<option value="${escapeHtml(food.id)}">${escapeHtml(food.name)}${food.hasRecipe ? " [resepti]" : ""}</option>`).join("");
+  if (!state.foods.length) {
+    state.selectedEditorFoodId = null;
+    document.getElementById("foodEditorTagChips").innerHTML = '<div class="muted">Ei ruokia</div>';
+    return;
+  }
+  if (!state.selectedEditorFoodId || !state.foods.some(f => String(f.id) === String(state.selectedEditorFoodId))) {
+    state.selectedEditorFoodId = state.foods[0].id;
+  }
+  select.value = String(state.selectedEditorFoodId);
+  const selectedFood = state.foods.find(f => String(f.id) === String(state.selectedEditorFoodId));
+  state.editorSelectedTags = selectedFood ? [...selectedFood.tags] : [];
+  renderFoodEditorTags();
+}
+
+function renderFoodEditorTags() {
+  const wrap = document.getElementById("foodEditorTagChips");
+  wrap.innerHTML = state.tags.map(tag => `
+    <button class="chip ${state.editorSelectedTags.includes(tag) ? "active" : ""}" data-editor-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</button>
+  `).join("") || '<div class="muted">Ei tageja</div>';
+  document.querySelectorAll("[data-editor-tag]").forEach(btn => {
+    btn.onclick = () => {
+      const tag = btn.dataset.editorTag;
+      if (state.editorSelectedTags.includes(tag)) state.editorSelectedTags = state.editorSelectedTags.filter(t => t !== tag);
+      else state.editorSelectedTags.push(tag);
+      renderFoodEditorTags();
+    };
+  });
+}
+
+async function saveFoodTags() {
+  if (!state.selectedEditorFoodId) {
+    setStatus("tagEditorStatus", "Valitse ensin ruokalaji.", false);
+    return;
+  }
+  try {
+    await updateDoc(doc(db, "foods", String(state.selectedEditorFoodId)), {
+      tags: [...state.editorSelectedTags],
+      updatedAt: serverTimestamp()
+    });
+    state.foods = await loadFoodsFromFirestore();
+    renderFoodEditor();
+    renderPlanner();
+    renderCompactWeek();
+    setStatus("tagEditorStatus", "Ruoan tagit tallennettu.");
+  } catch (err) {
+    setStatus("tagEditorStatus", err.message || "Ruoan tagien tallennus epäonnistui", false);
+  }
+}
+
+function findRecipeForPlannerRow(row) {
+  if (!row) return null;
+  if (row.recipeId) {
+    const byId = state.recipes.find(recipe => String(recipe.recipeId || "") === String(row.recipeId || ""));
+    if (byId) return byId;
+  }
+  const normFoodName = normalizeText(row.foodName || "");
+  if (!normFoodName) return null;
+  return state.recipes.find(recipe => normalizeText(recipe.name || "") === normFoodName) || null;
+}
+
+function splitIngredientsToItems(text) {
+  return String(text || "")
+    .replace(/\r/g, "\n")
+    .split(/\n|;/)
+    .map(line => line.replace(/^\s*[•\-*]\s*/, "").trim())
+    .filter(Boolean);
+}
+
+function renderShoppingList() {
+  const area = document.getElementById("shoppingListArea");
+  const empty = document.getElementById("shoppingListEmpty");
+  const meta = document.getElementById("shoppingListMeta");
+
+  if (!state.shoppingListItems.length) {
+    area.innerHTML = "";
+    empty.style.display = "";
+    meta.textContent = "";
+    return;
+  }
+
+  empty.style.display = "none";
+  area.innerHTML = state.shoppingListItems.map((item, index) => `
+    <div class="shopping-item-row">
+      <input type="text" value="${escapeHtml(item)}" data-shopping-index="${index}">
+      <button type="button" class="danger" data-remove-shopping-index="${index}">Poista</button>
+    </div>
+  `).join("");
+  meta.textContent = `Rivejä yhteensä: ${state.shoppingListItems.length}`;
+
+  document.querySelectorAll("[data-shopping-index]").forEach(input => {
+    input.oninput = () => {
+      const idx = Number(input.dataset.shoppingIndex);
+      state.shoppingListItems[idx] = input.value || "";
+      meta.textContent = `Rivejä yhteensä: ${state.shoppingListItems.filter(Boolean).length}`;
+    };
+  });
+
+  document.querySelectorAll("[data-remove-shopping-index]").forEach(btn => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.removeShoppingIndex);
+      state.shoppingListItems.splice(idx, 1);
+      renderShoppingList();
+    };
+  });
+}
+
+function clearShoppingList() {
+  state.shoppingListItems = [];
+  renderShoppingList();
+  setStatus("shoppingListStatus", "");
+}
+
+function buildShoppingList() {
+  if (!state.planner.length) {
+    setStatus("shoppingListStatus", "Luo ensin ruokalistarunko.", false);
+    return;
+  }
+
+  const items = [];
+  const missingRecipes = [];
+  state.planner.forEach(row => {
+    if (!row.foodName) return;
+    const recipe = findRecipeForPlannerRow(row);
+    if (!recipe || !String(recipe.ingredients || "").trim()) {
+      missingRecipes.push(row.foodName);
+      return;
+    }
+    items.push(...splitIngredientsToItems(recipe.ingredients));
+  });
+
+  state.shoppingListItems = items;
+  renderShoppingList();
+
+  if (!items.length && missingRecipes.length) {
+    setStatus("shoppingListStatus", "Yhdellekään valitulle ruokalajille ei löytynyt käytettävää aineslistaa.", false);
+    return;
+  }
+  if (missingRecipes.length) {
+    setStatus("shoppingListStatus", `Ostoslista luotu. Näiltä ruokalajeilta puuttui resepti tai aineslista: ${missingRecipes.join(", ")}`);
+    return;
+  }
+  setStatus("shoppingListStatus", "Ostoslista luotu.");
+}
+
+async function copyShoppingListToClipboard() {
+  const cleaned = state.shoppingListItems.map(item => String(item || "").trim()).filter(Boolean);
+  if (!cleaned.length) {
+    setStatus("shoppingListStatus", "Ostoslista on tyhjä.", false);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(cleaned.join("\n"));
+    setStatus("shoppingListStatus", "Ostoslista kopioitu leikepöydälle.");
+  } catch {
+    setStatus("shoppingListStatus", "Kopiointi epäonnistui tässä selaimessa.", false);
+  }
+}
+
+function addEmptyShoppingListRow() {
+  state.shoppingListItems.push("");
+  renderShoppingList();
+}
+
+async function savePlanToFirestore(planName, entries) {
+  const finalPlanName = planName || `Ruokalista ${new Date().toLocaleString("fi-FI")}`;
+  const ref = await addDoc(collection(db, "plans"), {
+    planName: finalPlanName,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    entries: entries.map((entry, i) => ({
+      sequence: i + 1,
+      weekday: entry.weekday,
+      foodId: entry.foodId || "",
+      foodName: entry.foodName || "",
+      tags: Array.isArray(entry.tags) ? entry.tags : [],
+      recipeId: entry.recipeId || "",
+      hasRecipe: !!entry.hasRecipe,
+      eaten: !!entry.eaten,
+      eatenAt: entry.eaten ? new Date().toISOString() : ""
+    }))
+  });
+  return ref.id;
+}
+
+async function savePlan() {
+  if (!state.planner.length) {
+    setStatus("saveStatus", "Luo ensin ruokalistarunko.", false);
+    return;
+  }
+  const missing = state.planner.find(r => !r.foodName);
+  if (missing) {
+    setStatus("saveStatus", `Päivältä ${missing.weekday} puuttuu ruokalaji.`, false);
+    return;
+  }
+  try {
+    const planName = (document.getElementById("planName").value || "").trim();
+    await savePlanToFirestore(planName, state.planner);
+    state.plans = await loadPlansFromFirestore(12);
+    renderHistory();
+    setStatus("saveStatus", "Ruokalista tallennettu.");
+  } catch (err) {
+    setStatus("saveStatus", err.message || "Tallennus epäonnistui", false);
+  }
+}
+
+async function refreshPlans() {
+  state.plans = await loadPlansFromFirestore(12);
+  renderHistory();
+}
+
+async function toggleEatenInFirestore(planId, sequence, eaten) {
+  const planRef = doc(db, "plans", String(planId));
+  const snap = await getDoc(planRef);
+  if (!snap.exists()) throw new Error("Ruokalistaa ei löytynyt.");
+  const plan = snap.data();
+  const entries = Array.isArray(plan.entries) ? [...plan.entries] : [];
+  const idx = entries.findIndex(e => Number(e.sequence) === Number(sequence));
+  if (idx < 0) throw new Error("Riviä ei löytynyt.");
+  entries[idx] = { ...entries[idx], eaten: !!eaten, eatenAt: eaten ? new Date().toISOString() : "" };
+  await updateDoc(planRef, { entries, updatedAt: serverTimestamp() });
+}
+
+function renderHistory() {
+  const area = document.getElementById("historyArea");
+  if (!state.plans.length) {
+    area.innerHTML = '<div class="muted">Ei vielä tallennettuja ruokalistoja.</div>';
+    return;
+  }
+
+  area.innerHTML = state.plans.map(plan => {
+    const entries = (plan.entries || []).map(entry => `
+      <div class="history-entry">
+        <div>
+          <strong>${escapeHtml(entry.weekday)}</strong>: ${escapeHtml(entry.foodName)}
+          ${entry.tags && entry.tags.length ? `<div class="tagline">${escapeHtml(entry.tags.join(", "))}</div>` : ""}
+          ${entry.hasRecipe || entry.recipeId ? `<div class="selected-actions"><button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(entry.recipeId || "")}" data-food-id="${escapeHtml(entry.foodId || "")}">Näytä resepti</button></div>` : ""}
+        </div>
+        <div>
+          <label><input class="checkbox history-check" type="checkbox" data-plan-id="${escapeHtml(plan.planId)}" data-sequence="${escapeHtml(entry.sequence)}" ${entry.eaten ? "checked" : ""}> <span>Syöty</span></label>
+        </div>
+      </div>
+    `).join("");
+
+    return `
+      <div class="history-item">
+        <div><strong>${escapeHtml(plan.planName || "Ruokalista")}</strong></div>
+        <div class="tagline">Tallennettu: ${escapeHtml(safeDateString(plan.createdAt))}</div>
+        <div style="margin-top:8px;">${entries}</div>
+      </div>
+    `;
+  }).join("");
+
+  document.querySelectorAll(".history-check").forEach(el => {
+    el.onchange = async () => {
+      try {
+        await toggleEatenInFirestore(el.dataset.planId, Number(el.dataset.sequence), el.checked);
+        await refreshPlans();
+      } catch (err) {
+        setStatus("saveStatus", err.message || "Syöty-merkinnän päivitys epäonnistui", false);
+        await refreshPlans();
+      }
+    };
+  });
+
+  bindRecipeButtons();
+}
+
+async function showRecipe(recipeId, foodId) {
+  try {
+    const recipe = await getRecipeByIdOrFood(recipeId || "", foodId || "");
+    if (!recipe) {
+      setStatus("saveStatus", "Tälle ruokalajille ei löytynyt reseptiä.", false);
+      return;
+    }
+    populateRecipeModal(recipe);
+    setRecipeModalMode("view");
+    document.getElementById("recipeModal").classList.add("open");
+  } catch (err) {
+    setStatus("saveStatus", err.message || "Reseptin haku epäonnistui", false);
+  }
+}
+
+function bindRecipeButtons() {
+  document.querySelectorAll(".show-recipe-btn").forEach(btn => {
+    btn.onclick = () => showRecipe(btn.dataset.recipeId || "", btn.dataset.foodId || "");
+  });
+}
+
+function closeRecipeModal() {
+  document.getElementById("recipeModal").classList.remove("open");
+  state.isCreatingRecipe = false;
+}
+
+function clearPlanner() {
+  state.planner = state.planner.map(r => ({ ...r, filterTags: [], foodId: "", foodName: "", tags: [], recipeId: "", hasRecipe: false, eaten: false }));
+  renderPlanner();
+  renderCompactWeek();
+  clearShoppingList();
+  setStatus("saveStatus", "");
+}
+
+function setSectionOrderStatus(message, ok = true) {
+  const el = document.getElementById("sectionOrderStatus");
+  if (!el) return;
+  el.textContent = message || "";
+  el.style.color = ok ? "var(--ok)" : "var(--err)";
+}
+
+function getSectionCards() {
+  return Array.from(document.querySelectorAll(".wrap > .card[data-reorderable-section='1']"));
+}
+
+function refreshSectionHeadings() {
+  const sectionCards = getSectionCards();
+  sectionCards.forEach((card, index) => {
+    const h2 = card.querySelector("h2[data-section-key]");
+    if (!h2) return;
+    const cleanTitle = card.dataset.sectionTitle || h2.textContent.replace(/^\d+\.\s*/, "").trim();
+    card.dataset.sectionTitle = cleanTitle;
+    h2.textContent = `${index + 1}. ${cleanTitle}`;
+    const upBtn = card.querySelector(".section-move-up");
+    const downBtn = card.querySelector(".section-move-down");
+    if (upBtn) upBtn.disabled = index === 0;
+    if (downBtn) downBtn.disabled = index === sectionCards.length - 1;
+  });
+}
+
+window.moveSection = function(buttonEl, direction) {
+  const card = buttonEl.closest(".card[data-reorderable-section='1']");
+  if (!card) return;
+  const sectionCards = getSectionCards();
+  const currentIndex = sectionCards.indexOf(card);
+  const targetIndex = currentIndex + direction;
+  if (currentIndex < 0 || targetIndex < 0 || targetIndex >= sectionCards.length) return;
+  const parent = card.parentElement;
+  const targetCard = sectionCards[targetIndex];
+  if (direction < 0) parent.insertBefore(card, targetCard);
+  else parent.insertBefore(targetCard, card);
+  refreshSectionHeadings();
+  saveSectionOrderToLocalStorage();
+};
+
+function getCurrentSectionOrder() {
+  return getSectionCards().map(card => card.querySelector("h2[data-section-key]")?.dataset.sectionKey || "").filter(Boolean);
+}
+
+function saveSectionOrderToLocalStorage() {
+  try {
+    localStorage.setItem(SECTION_ORDER_STORAGE_KEY, JSON.stringify(getCurrentSectionOrder()));
+    setSectionOrderStatus("Uusi järjestys tallennettu selaimeen.");
+  } catch {
+    setSectionOrderStatus("Tallennus epäonnistui tässä selaimessa.", false);
+  }
+}
+
+function applySectionOrder(order) {
+  const wrap = document.querySelector(".wrap");
+  const cardsByKey = new Map();
+  getSectionCards().forEach(card => {
+    const h2 = card.querySelector("h2[data-section-key]");
+    if (h2?.dataset.sectionKey) cardsByKey.set(h2.dataset.sectionKey, card);
+  });
+  const ordered = order.map(key => cardsByKey.get(key)).filter(Boolean);
+  const missing = getSectionCards().filter(card => {
+    const key = card.querySelector("h2[data-section-key]")?.dataset.sectionKey;
+    return !key || !order.includes(key);
+  });
+  [...ordered, ...missing].forEach(card => wrap.appendChild(card));
+  refreshSectionHeadings();
+}
+
+function applySavedSectionOrder() {
+  try {
+    const raw = localStorage.getItem(SECTION_ORDER_STORAGE_KEY);
+    if (!raw) return;
+    const order = JSON.parse(raw);
+    if (Array.isArray(order) && order.length) applySectionOrder(order);
+  } catch {
+    setSectionOrderStatus("Tallennetun järjestyksen luku epäonnistui.", false);
+  }
+}
+
+function resetSectionOrderToDefault() {
+  applySectionOrder(DEFAULT_SECTION_ORDER);
+  try { localStorage.removeItem(SECTION_ORDER_STORAGE_KEY); } catch {}
+  setSectionOrderStatus("Oletusjärjestys palautettu.");
+}
+
+function initSectionOrdering() {
+  Array.from(document.querySelectorAll(".wrap > .card")).forEach(card => {
+    const h2 = card.querySelector("h2[data-section-key]");
+    if (!h2) return;
+    card.dataset.reorderableSection = "1";
+    card.dataset.sectionTitle = h2.textContent.replace(/^\d+\.\s*/, "").trim();
+  });
+  applySavedSectionOrder();
+  refreshSectionHeadings();
+}
+
+document.getElementById("loginBtn").addEventListener("click", signIn);
+document.getElementById("logoutBtn").addEventListener("click", signOutUser);
+document.getElementById("buildBtn").addEventListener("click", buildPlanner);
+document.getElementById("refreshBtn").addEventListener("click", loadInitFromFirestore);
+document.getElementById("toggleRecipeManagerBtn").addEventListener("click", async () => {
+  state.recipeManagerOpen = !state.recipeManagerOpen;
+  syncRecipeManagerUi();
+  if (state.recipeManagerOpen) await refreshRecipes();
+});
+document.getElementById("importRecipesBtn").addEventListener("click", () => {
+  window.open(`./import.html?v=${Date.now()}`, "_blank", "noopener,noreferrer");
+  setStatus("importStatus", "Reseptituonti avattu uuteen välilehteen.");
+});
+document.getElementById("importFoodsBtn").addEventListener("click", () => {
+  window.open(`./import-foods.html?v=${Date.now()}`, "_blank", "noopener,noreferrer");
+  setStatus("importStatus", "Ruoka-/tagituonti avattu uuteen välilehteen.");
+});
+document.getElementById("addFoodBtn").addEventListener("click", addFood);
+document.getElementById("addTagBtn").addEventListener("click", addTag);
+document.getElementById("saveFoodTagsBtn").addEventListener("click", saveFoodTags);
+document.getElementById("foodTagEditorSelect").addEventListener("change", e => {
+  state.selectedEditorFoodId = e.target.value;
+  renderFoodEditor();
+});
+document.getElementById("savePlanBtn").addEventListener("click", savePlan);
+document.getElementById("clearPlanBtn").addEventListener("click", clearPlanner);
+document.getElementById("buildShoppingListBtn").addEventListener("click", buildShoppingList);
+document.getElementById("copyShoppingListBtn").addEventListener("click", copyShoppingListToClipboard);
+document.getElementById("addShoppingItemBtn").addEventListener("click", addEmptyShoppingListRow);
+document.getElementById("clearShoppingListBtn").addEventListener("click", clearShoppingList);
+document.getElementById("recipeSearchInput").addEventListener("input", e => {
+  state.recipeSearch = e.target.value || "";
+  renderRecipeManager();
+});
+document.getElementById("createRecipeBtn").addEventListener("click", startCreateRecipe);
+document.getElementById("toggleInactiveRecipesBtn").addEventListener("click", async () => {
+  state.includeInactiveRecipes = !state.includeInactiveRecipes;
+  await refreshRecipes();
+});
+document.getElementById("refreshRecipesBtn").addEventListener("click", refreshRecipes);
+document.getElementById("closeRecipeModalBtn").addEventListener("click", closeRecipeModal);
+document.getElementById("editRecipeBtn").addEventListener("click", () => setRecipeModalMode("edit"));
+document.getElementById("saveRecipeBtn").addEventListener("click", saveRecipeEdits);
+document.getElementById("archiveRecipeBtn").addEventListener("click", archiveCurrentRecipe);
+document.getElementById("restoreRecipeBtn").addEventListener("click", () => restoreRecipe(""));
+document.getElementById("recipeModal").addEventListener("click", e => {
+  if (e.target.id === "recipeModal") closeRecipeModal();
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeRecipeModal();
+});
+
+// Poistetaan mahdolliset vanhentuneet redirect-tilat jotka aiheuttavat kirjautumislooppia
+try {
+  Object.keys(localStorage)
+    .filter(k => k.includes("pendingRedirect") || k.includes("redirectEvent"))
+    .forEach(k => localStorage.removeItem(k));
+} catch {}
+
+onAuthStateChanged(auth, async user => {
+  const authShell = document.getElementById("authShell");
+  const appShell = document.getElementById("appShell");
+  const userInfo = document.getElementById("userInfo");
+
+  if (!user) {
+    authShell.style.display = "";
+    appShell.style.display = "none";
+    userInfo.textContent = "";
+    setStatus("authStatus", "");
+    return;
+  }
+
+  if (!allowedUsers.includes(user.email || "")) {
+    authShell.style.display = "";
+    appShell.style.display = "none";
+    userInfo.textContent = "";
+    setStatus("authStatus", "Tällä tilillä ei ole käyttöoikeutta.", false);
+    await signOut(auth);
+    return;
+  }
+
+  authShell.style.display = "none";
+  appShell.style.display = "";
+  userInfo.textContent = `${user.displayName || ""} (${user.email || ""})`;
+  initSectionOrdering();
+  await loadInitFromFirestore();
+});

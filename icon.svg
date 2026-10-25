@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full bleed background — required for maskable icon safe zone -->
+  <rect width="512" height="512" fill="#4f46e5"/>
+
+  <!-- Steam (three wavy lines) -->
+  <path d="M196 210 C190 190 202 172 196 152" stroke="white" stroke-width="12" fill="none" stroke-linecap="round"/>
+  <path d="M256 210 C250 190 262 172 256 152" stroke="white" stroke-width="12" fill="none" stroke-linecap="round"/>
+  <path d="M316 210 C310 190 322 172 316 152" stroke="white" stroke-width="12" fill="none" stroke-linecap="round"/>
+
+  <!-- Bowl rim -->
+  <ellipse cx="256" cy="236" rx="152" ry="23" fill="white"/>
+
+  <!-- Bowl body -->
+  <path d="M104 236 Q104 368 256 368 Q408 368 408 236 Z" fill="white"/>
+
+  <!-- Bowl interior -->
+  <path d="M140 236 Q140 340 256 340 Q372 340 372 236 Z" fill="#818cf8"/>
+
+  <!-- Soup/food surface -->
+  <ellipse cx="256" cy="236" rx="116" ry="17" fill="#a5b4fc"/>
+
+  <!-- Base stem -->
+  <rect x="208" y="368" width="96" height="14" rx="7" fill="white"/>
+
+  <!-- Base plate -->
+  <rect x="168" y="380" width="176" height="16" rx="8" fill="white"/>
+</svg>
