@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kirjaudu — Mitä tänään syötäisiin</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: #f0f2f5; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { background: white; border-radius: 16px; padding: 32px 24px; max-width: 340px; width: 100%; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,.1); }
+    h1 { font-size: 20px; margin-bottom: 8px; color: #111827; }
+    p { color: #6b7280; font-size: 14px; margin-bottom: 24px; line-height: 1.5; }
+    button { background: #4f46e5; color: white; border: none; padding: 14px 20px; border-radius: 10px; font-size: 16px; font-weight: 600; cursor: pointer; width: 100%; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    #status { margin-top: 16px; font-size: 14px; color: #6b7280; min-height: 20px; }
+    .ok { color: #16a34a; }
+    .err { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Kirjaudu sisään</h1>
+    <p>Kirjaudu Google-tilillä. Tämä ikkuna sulkeutuu automaattisesti kirjautumisen jälkeen.</p>
+    <button id="loginBtn">Kirjaudu Googlella</button>
+    <div id="status"></div>
+  </div>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, signInWithPopup, GoogleAuthProvider } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+    const app = initializeApp({
+      apiKey: "AIzaSyCoUM3sGrK5baXDOmjgg7NaAJUL426Jslo",
+      authDomain: "mita-tanaan-syotaisiin.web.app",
+      projectId: "mita-tanaan-syotaisiin",
+      storageBucket: "mita-tanaan-syotaisiin.firebasestorage.app",
+      messagingSenderId: "202424675568",
+      appId: "1:202424675668:web:06aa412ebc9b26ae206635"
+    });
+
+    const auth = getAuth(app);
+    const provider = new GoogleAuthProvider();
+    const btn = document.getElementById("loginBtn");
+    const status = document.getElementById("status");
+
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = "Kirjaudutaan...";
+      status.textContent = "";
+      try {
+        await signInWithPopup(auth, provider);
+        status.className = "ok";
+        status.textContent = "Kirjautuminen onnistui! Suljetaan...";
+        setTimeout(() => window.close(), 800);
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Kirjaudu Googlella";
+        status.className = "err";
+        status.textContent = err.message || "Kirjautuminen epäonnistui";
+      }
+    };
+  </script>
+</body>
+</html>
