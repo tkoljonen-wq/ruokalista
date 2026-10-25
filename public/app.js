@@ -39,6 +39,10 @@ const state = {
 
 const SECTION_ORDER_STORAGE_KEY = "mita-tanaan-syotaisiin-section-order-manual-v1";
 const DRAFT_STORAGE_KEY = "mita-tanaan-syotaisiin-draft-v1";
+// Ylläpitäjän Firebase-uid: vain hänelle näytetään muistutus kirjautumisen uusimisesta
+// (Googlen OAuth-asiakas poistuu, jos sillä ei kirjauduta 6 kuukauteen)
+const RELOGIN_REMINDER_UID = "hZA1Sr1H67d8LEkpcTWj0oBeKfV2";
+const RELOGIN_INTERVAL_MONTHS = 3;
 const DEFAULT_SECTION_ORDER = ["settings","recipes","new-food","tags","planner","compact-week","history"];
 
 function escapeHtml(str) {
@@ -118,6 +122,23 @@ function restoreDraft() {
     if (draft.daysCount) document.getElementById("daysCount").value = draft.daysCount;
     if (state.weekdays.includes(draft.startWeekday)) document.getElementById("startWeekday").value = draft.startWeekday;
   } catch {}
+}
+
+function renderReloginReminder(user) {
+  const el = document.getElementById("reloginReminder");
+  const lastSignIn = new Date(user.metadata?.lastSignInTime || "");
+  if (user.uid !== RELOGIN_REMINDER_UID || Number.isNaN(lastSignIn.getTime())) {
+    el.style.display = "none";
+    return;
+  }
+  const due = new Date(lastSignIn);
+  due.setMonth(due.getMonth() + RELOGIN_INTERVAL_MONTHS);
+  const daysLeft = Math.ceil((due - Date.now()) / 86400000);
+  const text = daysLeft > 0
+    ? `Muista kirjautua uudelleen ${daysLeft} päivän kuluttua (${due.toLocaleDateString("fi-FI")}).`
+    : "Kirjautumisen uusiminen on myöhässä: kirjaudu ulos ja uudelleen sisään.";
+  el.innerHTML = `<div class="status ${daysLeft > 14 ? "ok" : "err"}">${escapeHtml(text)}</div>`;
+  el.style.display = "";
 }
 
 async function signIn() {
@@ -1282,6 +1303,7 @@ onAuthStateChanged(auth, async user => {
   authShell.style.display = "none";
   appShell.style.display = "";
   userInfo.textContent = `${user.displayName || ""} (${user.email || ""})`;
+  renderReloginReminder(user);
   initSectionOrdering();
   restoreDraft();
   await loadInitFromFirestore();

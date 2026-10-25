@@ -66,6 +66,7 @@ A single `state` object in `app.js` holds all runtime data:
 
 - **No delete operations** — records are deactivated with `active: false`, never deleted (rules deny deletes).
 - **Recipe linking** — foods can link to a recipe via `recipeId`. If not set, the app falls back to name-matching (`normalizeRecipeName`).
+- **Re-login reminder** — `renderReloginReminder()` shows a banner only to the owner (`RELOGIN_REMINDER_UID`, a Firebase uid — no email in client code) counting down 3 months from `user.metadata.lastSignInTime`. Purpose: the Google OAuth client is deleted after 6 months without a real Google sign-in (token refresh does not count).
 - **Draft persistence** — `state.planner`, `state.shoppingListItems` and the plan name/day inputs are saved to `localStorage` key `mita-tanaan-syotaisiin-draft-v1` on every change and restored after sign-in.
 - **Section reordering** — card sections in `index.html` can be reordered by the user; order is persisted in `localStorage` under key `mita-tanaan-syotaisiin-section-order-manual-v1`. Headings are renumbered at runtime.
 - **XSS protection** — all user/Firestore content rendered into HTML goes through `escapeHtml()`.
