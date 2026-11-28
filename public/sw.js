@@ -1,4 +1,4 @@
-const CACHE_NAME = "mita-tanaan-syotaisiin-v8";
+const CACHE_NAME = "mita-tanaan-syotaisiin-v9";
 
 self.addEventListener("install", event => {
   event.waitUntil(

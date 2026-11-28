@@ -54,6 +54,7 @@ A single `state` object in `app.js` holds all runtime data:
 - `tags` — doc id = tag name; `{name, description, active, createdAt}`. Tag names can't contain `/`.
 - `foods` — `{name, active, tags[], recipeId, createdAt, updatedAt}`
 - `recipes` — doc id = `recipeId` (UUID); `{recipeId, name, normalizedName, active, ingredients, instructions, notes, source, createdAt, updatedAt}`
+- `recipes/{recipeId}/logs` — cooking-log entries ("Valmistuskerrat"): `{date (YYYY-MM-DD), changes[] (deviations from the base recipe), rating 0–5, comment, authorUid, authorName, active, createdAt, updatedAt}`. Recipe doc keeps a denormalized `logSummary {count, lastDate, lastRating}` for the recipe list, recomputed after each log save/hide.
 - `plans` — `{planName, entries[], createdAt, updatedAt}`; each entry `{sequence, weekday, foodId, foodName, tags[], recipeId, hasRecipe, eaten, eatenAt}`
 
 ## Access Control

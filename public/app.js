@@ -34,7 +34,13 @@ const state = {
   recipeManagerOpen: false,
   includeInactiveRecipes: false,
   isCreatingRecipe: false,
-  shoppingListItems: []
+  shoppingListItems: [],
+  recipeLogs: [],
+  logShowAll: false,
+  logEditingId: null,
+  logRating: 0,
+  logLoadToken: null,
+  logLoadPromise: null
 };
 
 const SECTION_ORDER_STORAGE_KEY = "mita-tanaan-syotaisiin-section-order-manual-v1";
@@ -514,6 +520,7 @@ function renderRecipeManager() {
     <div class="recipe-list-item">
       <div>
         <h3>${escapeHtml(recipe.name || "Nimetön resepti")}</h3>
+        ${recipe.logSummary?.count ? `<div class="meta">Viimeksi ${escapeHtml(formatLogDate(recipe.logSummary.lastDate))}${recipe.logSummary.lastRating ? ` <span class="log-entry-stars">${starsText(recipe.logSummary.lastRating)}</span>` : ""} · tehty ${Number(recipe.logSummary.count)} ${Number(recipe.logSummary.count) === 1 ? "kerran" : "kertaa"}</div>` : ""}
       </div>
       <div class="recipe-list-actions">
         <button class="ghost open-recipe-btn" data-recipe-id="${escapeHtml(recipe.recipeId || "")}">Avaa</button>
@@ -551,6 +558,254 @@ function populateRecipeModal(recipe) {
   document.getElementById("editRecipeIngredients").value = recipe.ingredients || "";
   document.getElementById("editRecipeInstructions").value = recipe.instructions || "";
   document.getElementById("editRecipeNotes").value = recipe.notes || "";
+  document.getElementById("logToBaseHint").style.display = "none";
+  state.logLoadPromise = loadRecipeLogs(recipe);
+}
+
+// ---- Valmistuskerrat (recipes/{recipeId}/logs) ----
+
+function todayIsoDate() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function isoToLocalDate(value) {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return todayIsoDate();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatLogDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  return m ? `${Number(m[3])}.${Number(m[2])}.${m[1]}` : String(iso || "");
+}
+
+function starsText(rating) {
+  const r = Math.max(0, Math.min(5, Number(rating) || 0));
+  return r ? "★".repeat(r) + "☆".repeat(5 - r) : "";
+}
+
+function splitChangeLines(text) {
+  return String(text || "").replace(/\r/g, "").split("\n").map(s => s.trim()).filter(Boolean);
+}
+
+async function loadRecipeLogs(recipe) {
+  const section = document.getElementById("recipeLogSection");
+  closeRecipeLogForm();
+  state.recipeLogs = [];
+  state.logShowAll = false;
+  if (!recipe?.recipeId) {
+    section.style.display = "none";
+    return;
+  }
+  section.style.display = "";
+  const listEl = document.getElementById("recipeLogList");
+  listEl.innerHTML = '<div class="muted small" style="margin-top:8px;">Ladataan merkintöjä...</div>';
+  const token = recipe.recipeId;
+  state.logLoadToken = token;
+  try {
+    const snap = await getDocs(collection(db, "recipes", recipe.recipeId, "logs"));
+    if (state.logLoadToken !== token) return;
+    state.recipeLogs = snap.docs
+      .map(d => ({ logId: d.id, ...d.data() }))
+      .filter(l => l.active !== false)
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) ||
+        (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    renderRecipeLogs();
+  } catch (err) {
+    if (state.logLoadToken !== token) return;
+    listEl.innerHTML = `<div class="status err">${escapeHtml(err.message || "Merkintöjen haku epäonnistui")}</div>`;
+  }
+}
+
+function renderRecipeLogs() {
+  const listEl = document.getElementById("recipeLogList");
+  const logs = state.recipeLogs;
+  if (!logs.length) {
+    listEl.innerHTML = '<div class="muted small" style="margin-top:8px;">Ei vielä merkintöjä. Kirjaa tähän, mitä teit eri tavalla ja miten onnistui.</div>';
+    return;
+  }
+  const visible = state.logShowAll ? logs : logs.slice(0, 3);
+  listEl.innerHTML = visible.map(log => {
+    const changes = Array.isArray(log.changes) ? log.changes : [];
+    return `
+      <div class="log-entry">
+        <div class="log-entry-head">
+          <span>${escapeHtml(formatLogDate(log.date))}</span>
+          ${log.rating ? `<span class="log-entry-stars" aria-label="Arvio ${Number(log.rating)}/5">${starsText(log.rating)}</span>` : ""}
+          ${log.authorName ? `<span class="log-entry-author">${escapeHtml(log.authorName)}</span>` : ""}
+        </div>
+        ${changes.length ? `<ul>${changes.map(c => `<li>${escapeHtml(c)}</li>`).join("")}</ul>` : ""}
+        ${log.comment ? `<div class="log-entry-comment">${escapeHtml(log.comment)}</div>` : ""}
+        <div class="log-entry-actions">
+          <button class="secondary" data-edit-log="${escapeHtml(log.logId)}">Muokkaa</button>
+          ${changes.length ? `<button class="ghost" data-log-to-base="${escapeHtml(log.logId)}">Siirrä perusohjeeseen</button>` : ""}
+        </div>
+      </div>`;
+  }).join("") + (logs.length > visible.length
+    ? `<div style="margin-top:10px;"><button id="showAllLogsBtn" class="secondary log-small-btn">Näytä kaikki (${logs.length})</button></div>`
+    : "");
+
+  listEl.querySelectorAll("[data-edit-log]").forEach(btn => {
+    btn.onclick = () => openRecipeLogForm(state.recipeLogs.find(l => l.logId === btn.dataset.editLog));
+  });
+  listEl.querySelectorAll("[data-log-to-base]").forEach(btn => {
+    btn.onclick = () => moveLogToBase(state.recipeLogs.find(l => l.logId === btn.dataset.logToBase));
+  });
+  const showAll = document.getElementById("showAllLogsBtn");
+  if (showAll) showAll.onclick = () => { state.logShowAll = true; renderRecipeLogs(); };
+}
+
+function renderLogRating() {
+  const wrap = document.getElementById("logRating");
+  wrap.innerHTML = [1, 2, 3, 4, 5].map(n =>
+    `<button type="button" class="${n <= state.logRating ? "on" : ""}" data-star="${n}" aria-label="${n} / 5">★</button>`
+  ).join("");
+  wrap.querySelectorAll("[data-star]").forEach(btn => {
+    btn.onclick = () => {
+      const n = Number(btn.dataset.star);
+      state.logRating = state.logRating === n ? 0 : n; // sama tähti uudelleen poistaa arvion
+      renderLogRating();
+    };
+  });
+}
+
+function renderLogSuggestions() {
+  const wrap = document.getElementById("logChangeSuggestions");
+  const current = new Set(splitChangeLines(document.getElementById("logChanges").value).map(normalizeText));
+  const seen = new Set();
+  const suggestions = [];
+  state.recipeLogs.forEach(log => (log.changes || []).forEach(c => {
+    const key = normalizeText(c);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    suggestions.push(c);
+  }));
+  const shown = suggestions.filter(s => !current.has(normalizeText(s))).slice(0, 15);
+  wrap.innerHTML = shown.map(s => `<button type="button" class="chip" data-suggestion="${escapeHtml(s)}">+ ${escapeHtml(s)}</button>`).join("");
+  wrap.style.display = shown.length ? "" : "none";
+  wrap.querySelectorAll("[data-suggestion]").forEach(btn => {
+    btn.onclick = () => {
+      const ta = document.getElementById("logChanges");
+      const lines = splitChangeLines(ta.value);
+      lines.push(btn.dataset.suggestion);
+      ta.value = lines.join("\n");
+      renderLogSuggestions();
+    };
+  });
+}
+
+function openRecipeLogForm(log = null, defaultDate = "") {
+  state.logEditingId = log?.logId || null;
+  state.logRating = Number(log?.rating) || 0;
+  document.getElementById("logDate").value = log?.date || defaultDate || todayIsoDate();
+  document.getElementById("logChanges").value = (log?.changes || []).join("\n");
+  document.getElementById("logComment").value = log?.comment || "";
+  document.getElementById("hideRecipeLogBtn").style.display = log ? "" : "none";
+  document.getElementById("copyPrevLogBtn").style.display =
+    !log && state.recipeLogs.some(l => (l.changes || []).length) ? "" : "none";
+  document.getElementById("newRecipeLogBtn").style.display = "none";
+  setStatus("recipeLogStatus", "");
+  renderLogRating();
+  renderLogSuggestions();
+  const form = document.getElementById("recipeLogForm");
+  form.style.display = "";
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function closeRecipeLogForm() {
+  document.getElementById("recipeLogForm").style.display = "none";
+  document.getElementById("newRecipeLogBtn").style.display = "";
+  state.logEditingId = null;
+}
+
+function copyPreviousLogChanges() {
+  const prev = state.recipeLogs.find(l => (l.changes || []).length);
+  if (!prev) return;
+  const ta = document.getElementById("logChanges");
+  const lines = splitChangeLines(ta.value);
+  const existing = new Set(lines.map(normalizeText));
+  prev.changes.forEach(c => { if (!existing.has(normalizeText(c))) lines.push(c); });
+  ta.value = lines.join("\n");
+  renderLogSuggestions();
+}
+
+// Reseptilistan yhteenveto tallennetaan reseptidokumenttiin, ettei listan tarvitse hakea kaikkia merkintöjä
+async function updateRecipeLogSummary(recipeId) {
+  const latest = state.recipeLogs[0];
+  const logSummary = {
+    count: state.recipeLogs.length,
+    lastDate: latest?.date || "",
+    lastRating: Number(latest?.rating) || 0
+  };
+  await updateDoc(doc(db, "recipes", recipeId), { logSummary });
+  const r = state.recipes.find(x => x.recipeId === recipeId);
+  if (r) r.logSummary = logSummary;
+  if (state.currentRecipe?.recipeId === recipeId) state.currentRecipe.logSummary = logSummary;
+  renderRecipeManager();
+}
+
+async function saveRecipeLog() {
+  const recipeId = state.currentRecipe?.recipeId;
+  if (!recipeId) return;
+  const date = document.getElementById("logDate").value || todayIsoDate();
+  const changes = splitChangeLines(document.getElementById("logChanges").value);
+  const comment = (document.getElementById("logComment").value || "").trim();
+  if (!changes.length && !comment && !state.logRating) {
+    setStatus("recipeLogStatus", "Kirjoita muutos, kommentti tai anna arvio.", false);
+    return;
+  }
+  const btn = document.getElementById("saveRecipeLogBtn");
+  btn.disabled = true;
+  try {
+    const data = { date, changes, comment, rating: state.logRating, active: true, updatedAt: serverTimestamp() };
+    if (state.logEditingId) {
+      await updateDoc(doc(db, "recipes", recipeId, "logs", state.logEditingId), data);
+    } else {
+      const user = auth.currentUser;
+      await addDoc(collection(db, "recipes", recipeId, "logs"), {
+        ...data,
+        authorUid: user?.uid || "",
+        authorName: String(user?.displayName || "").split(" ")[0],
+        createdAt: serverTimestamp()
+      });
+    }
+    await loadRecipeLogs(state.currentRecipe);
+    await updateRecipeLogSummary(recipeId);
+  } catch (err) {
+    setStatus("recipeLogStatus", err.message || "Merkinnän tallennus epäonnistui", false);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function hideRecipeLog() {
+  const recipeId = state.currentRecipe?.recipeId;
+  if (!recipeId || !state.logEditingId) return;
+  if (!window.confirm("Piilotetaanko merkintä?")) return;
+  try {
+    await updateDoc(doc(db, "recipes", recipeId, "logs", state.logEditingId), { active: false, updatedAt: serverTimestamp() });
+    await loadRecipeLogs(state.currentRecipe);
+    await updateRecipeLogSummary(recipeId);
+  } catch (err) {
+    setStatus("recipeLogStatus", err.message || "Merkinnän piilotus epäonnistui", false);
+  }
+}
+
+function moveLogToBase(log) {
+  if (!log) return;
+  const hint = document.getElementById("logToBaseHint");
+  hint.textContent = `Muutokset ${formatLogDate(log.date)}:\n• ${(log.changes || []).join("\n• ")}\n\nMuokkaa ainekset ja ohje alla tämän mukaisiksi.`;
+  hint.style.display = "";
+  setRecipeModalMode("edit");
+  document.querySelector("#recipeModal .modal-card").scrollTop = 0;
+}
+
+async function openRecipeLogFromPlan(recipeId, foodId, eatenAt) {
+  await showRecipe(recipeId, foodId);
+  if (!state.currentRecipe?.recipeId || !document.getElementById("recipeModal").classList.contains("open")) return;
+  await state.logLoadPromise; // ehdotukset ja kopiointi tarvitsevat aiemmat merkinnät
+  openRecipeLogForm(null, eatenAt ? isoToLocalDate(eatenAt) : "");
 }
 
 function startCreateRecipe() {
@@ -1062,6 +1317,7 @@ function renderHistory() {
         </div>
         <div>
           <label><input class="checkbox history-check" type="checkbox" data-plan-id="${escapeHtml(plan.planId)}" data-sequence="${escapeHtml(entry.sequence)}" ${entry.eaten ? "checked" : ""}> <span>Syöty</span></label>
+          ${entry.eaten && (entry.hasRecipe || entry.recipeId) ? `<button class="ghost history-log-btn" data-recipe-id="${escapeHtml(entry.recipeId || "")}" data-food-id="${escapeHtml(entry.foodId || "")}" data-eaten-at="${escapeHtml(entry.eatenAt || "")}">Muistiinpano</button>` : ""}
         </div>
       </div>
     `).join("");
@@ -1085,6 +1341,10 @@ function renderHistory() {
         await refreshPlans();
       }
     };
+  });
+
+  document.querySelectorAll(".history-log-btn").forEach(btn => {
+    btn.onclick = () => openRecipeLogFromPlan(btn.dataset.recipeId || "", btn.dataset.foodId || "", btn.dataset.eatenAt || "");
   });
 
   bindRecipeButtons();
@@ -1262,6 +1522,19 @@ document.getElementById("editRecipeBtn").addEventListener("click", () => setReci
 document.getElementById("saveRecipeBtn").addEventListener("click", saveRecipeEdits);
 document.getElementById("archiveRecipeBtn").addEventListener("click", archiveCurrentRecipe);
 document.getElementById("restoreRecipeBtn").addEventListener("click", () => restoreRecipe(""));
+document.getElementById("cancelRecipeEditBtn").addEventListener("click", () => {
+  if (state.isCreatingRecipe) closeRecipeModal();
+  else if (state.currentRecipe) {
+    populateRecipeModal(state.currentRecipe);
+    setRecipeModalMode("view");
+  }
+});
+document.getElementById("newRecipeLogBtn").addEventListener("click", () => openRecipeLogForm());
+document.getElementById("cancelRecipeLogBtn").addEventListener("click", closeRecipeLogForm);
+document.getElementById("saveRecipeLogBtn").addEventListener("click", saveRecipeLog);
+document.getElementById("hideRecipeLogBtn").addEventListener("click", hideRecipeLog);
+document.getElementById("copyPrevLogBtn").addEventListener("click", copyPreviousLogChanges);
+document.getElementById("logChanges").addEventListener("input", renderLogSuggestions);
 document.getElementById("recipeModal").addEventListener("click", e => {
   if (e.target.id === "recipeModal") closeRecipeModal();
 });

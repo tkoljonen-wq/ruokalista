@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-10-25c</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-11-28a</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -239,9 +239,36 @@
         <div style="height:12px"></div>
         <h3>Huomiot</h3>
         <div id="recipeNotes" class="recipe-block"></div>
+
+        <div id="recipeLogSection">
+          <div class="log-section-header">
+            <h3>Valmistuskerrat</h3>
+            <button id="newRecipeLogBtn" class="ghost">+ Uusi merkintä</button>
+          </div>
+          <div id="recipeLogForm" class="log-form" style="display:none;">
+            <label for="logDate">Päivä</label>
+            <input id="logDate" type="date">
+            <label for="logChanges">Muutokset perusohjeeseen <span class="label-hint">(yksi per rivi)</span></label>
+            <div id="logChangeSuggestions" class="chips log-suggestions"></div>
+            <textarea id="logChanges" class="log-textarea" placeholder="Esim. 200 g täysjyvävehnää&#10;Hapanjuuri 100 g&#10;Paistoaika 22 min"></textarea>
+            <button id="copyPrevLogBtn" type="button" class="secondary log-small-btn">Kopioi edellisen kerran muutokset</button>
+            <label>Arvio</label>
+            <div id="logRating" class="log-stars"></div>
+            <label for="logComment">Kommentti</label>
+            <textarea id="logComment" class="log-textarea" placeholder="Miten onnistui, mitä ensi kerralla toisin"></textarea>
+            <div class="modal-actions" style="margin-top:14px; margin-bottom:0;">
+              <button id="cancelRecipeLogBtn" class="secondary">Peruuta</button>
+              <button id="hideRecipeLogBtn" class="danger" style="display:none;">Piilota merkintä</button>
+              <button id="saveRecipeLogBtn">Tallenna merkintä</button>
+            </div>
+            <div id="recipeLogStatus"></div>
+          </div>
+          <div id="recipeLogList"></div>
+        </div>
       </div>
 
       <div id="recipeEditMode" style="display:none;">
+        <div id="logToBaseHint" class="log-base-hint" style="display:none;"></div>
         <label for="editRecipeName">Nimi</label>
         <input id="editRecipeName" type="text">
         <label for="editRecipeSource">Lähde</label>
