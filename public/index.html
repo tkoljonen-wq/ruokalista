@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13g</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13h</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -116,7 +116,8 @@
             <button id="copyRecipesBtn" class="secondary">Kopioi tekstinä</button>
           </div>
           <div id="recipeExportStatus"></div>
-          <div class="recipe-export-row">
+          <!-- Kertasiivous tehty 12/2026: rivi piilotettu, koodi jää taustalle. Palauta poistamalla display:none. -->
+          <div class="recipe-export-row" style="display:none;">
             <span class="small muted">Ainesten siivous tekoälyllä (<span id="cleanupExportCount">0</span> reseptiä):</span>
             <button id="shareCleanupBtn" class="secondary">Jaa siivottavaksi</button>
             <button id="copyCleanupBtn" class="secondary">Kopioi siivottavaksi</button>
