@@ -78,6 +78,38 @@ Ei murtolukuja (½, 1/2 → 0,5), ei luettelomerkkejä, ei puolipisteitä (ostos
 - Jäsentämättömät rivit näytetään sellaisinaan ja merkitään (esim. harmaa ⚠).
 - Huomautus: valmistusohjeen määriä, aikoja ja lämpötiloja ei skaalata.
 
+### Vaihe S – yksittäisen reseptin siistiminen (koodia, itsenäinen)
+
+Uusien ja muokattavien reseptien ainekset oikeaan muotoon jatkossa. Ei riipu tuonnista eikä jäsentimestä,
+joten voidaan toteuttaa milloin tahansa, myös ennen vaihetta 1.
+
+- Muokkausnäkymään (myös uuden reseptin luonti) Ainekset-otsikon viereen nappi **Siisti tekoälyllä**.
+- Nappi kokoaa tekstin: yksittäisen reseptin prompti (alla) + rivisäännöt + reseptin nimi + Ainekset-kentän
+  nykyinen sisältö (myös tallentamaton). Tyhjällä kentällä ilmoitus, ei mitään lähetetä.
+- Toimitus: **Jaa** (Androidin jakovalikko tekstinä, `navigator.share({ text })` → Claude-sovellus) ja
+  **Kopioi** leikepöydälle. Jos jakaminen ei ole tuettu, kopioidaan.
+- Paluu käsin: käyttäjä kopioi Clauden vastauksen ja liittää Ainekset-kenttään. Ei Liitä-nappia.
+  Mitään ei tallennu ennen Tallenna-nappia; Peruuta palauttaa vanhan.
+- Vain Ainekset: määriä ei siirretä valmistusohjeesta.
+- Rivisäännöt yhtenä vakiona koodissa (`INGREDIENT_FORMAT_RULES`), jota käyttävät sekä tämä nappi että
+  vaiheen 1 siivousvienti – säännöt eivät pääse eroamaan toisistaan.
+
+Yksittäisen reseptin prompti (säännöt 1–11 kuten alla olevassa isossa promptissa):
+
+```
+Muotoile alla olevan reseptin ainesosalista yhtenäiseen rivimuotoon, jotta ruokaohjelmani voi kertoa
+määrät kertoimella. Palauta pelkät ainesrivit yhdessä koodilohkossa ilman muuta tekstiä lohkon sisällä,
+jotta voin kopioida ne suoraan ohjelmaan. Jos jouduit tulkitsemaan tai jätit rivin ennalleen, kerro se
+lyhyesti koodilohkon jälkeen. Teksti voi olla myös sotkuisesti netistä kopioitu – poimi siitä ainekset ja
+jätä muu teksti (mainokset, valmistusvaiheet) pois; tältä osin sääntö 10 rivien poistamisesta ei koske tätä.
+
+<rivisäännöt 1–11>
+
+Resepti: <nimi>
+Ainekset:
+<Ainekset-kentän teksti>
+```
+
 ### Myöhemmin
 
 - Skaalaus ostoslistaan (kerroin per ruokalistan päivä).
