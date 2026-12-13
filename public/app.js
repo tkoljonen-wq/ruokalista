@@ -123,7 +123,8 @@ function restoreDraft() {
       state.planner = draft.planner.map(row => ({
         ...row,
         filterTags: Array.isArray(row.filterTags) ? row.filterTags : [],
-        tags: Array.isArray(row.tags) ? row.tags : []
+        tags: Array.isArray(row.tags) ? row.tags : [],
+        scale: normalizeScale(row.scale)
       }));
     }
     if (Array.isArray(draft.shoppingListItems)) state.shoppingListItems = draft.shoppingListItems.map(String);
@@ -290,7 +291,8 @@ function buildPlanner() {
     tags: [],
     recipeId: "",
     hasRecipe: false,
-    eaten: false
+    eaten: false,
+    scale: 1
   }));
   renderPlanner();
   renderCompactWeek();
@@ -337,12 +339,20 @@ function renderPlanner() {
       `;
     }).join("");
 
+    const rowScale = normalizeScale(row.scale);
+    const scaleControls = `
+      <div class="planner-scale">
+        <span class="small">Määrät:</span>
+        ${SCALE_PRESETS.map(s => `<button type="button" class="scale-btn${s === rowScale ? " active" : ""}" data-row-scale="${rowIndex}" data-scale-value="${s}">${SCALE_PRESET_LABELS[s]}</button>`).join("")}
+        <input type="text" inputmode="decimal" autocomplete="off" class="scale-custom" data-row-scale-input="${rowIndex}" placeholder="oma ×" aria-label="Oma kerroin" value="${SCALE_PRESETS.includes(rowScale) ? "" : escapeHtml(formatScaledQty(rowScale))}">
+      </div>`;
     const selectedText = row.foodName ? `
       <div class="selected">
         Valittu: ${escapeHtml(row.foodName)}
         ${row.tags.length ? `<div class="tagline">${escapeHtml(row.tags.join(", "))}</div>` : ""}
+        ${scaleControls}
         <div class="selected-actions">
-          ${(row.recipeId || row.foodId) ? `<button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(row.recipeId || "")}" data-food-id="${escapeHtml(row.foodId || "")}">Näytä resepti</button>` : ""}
+          ${(row.recipeId || row.foodId) ? `<button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(row.recipeId || "")}" data-food-id="${escapeHtml(row.foodId || "")}" data-scale="${rowScale}">Näytä resepti</button>` : ""}
           <button class="secondary clear-row-btn" data-clear-row="${rowIndex}">Nollaa tämän päivän valinta</button>
         </div>
       </div>` : "";
@@ -416,9 +426,36 @@ function renderPlanner() {
     };
   });
 
+  document.querySelectorAll("[data-row-scale]").forEach(btn => {
+    btn.onclick = () => {
+      state.planner[Number(btn.dataset.rowScale)].scale = Number(btn.dataset.scaleValue);
+      renderPlanner();
+      renderCompactWeek();
+    };
+  });
+
+  // Oma kerroin: ei renderöidä koko listaa uudelleen (fokus säilyy), päivitetään vain napit ja linkit.
+  document.querySelectorAll("[data-row-scale-input]").forEach(input => {
+    input.oninput = () => {
+      const rowIndex = Number(input.dataset.rowScaleInput);
+      const value = input.value.trim();
+      const factor = value ? parseScaleFactor(value) : 1;
+      input.classList.toggle("invalid", factor === null);
+      if (factor === null) return;
+      state.planner[rowIndex].scale = factor;
+      const box = input.closest(".selected");
+      box.querySelectorAll("[data-row-scale]").forEach(b =>
+        b.classList.toggle("active", !value && Number(b.dataset.scaleValue) === factor));
+      box.querySelectorAll(".show-recipe-btn").forEach(b => { b.dataset.scale = String(factor); });
+      saveDraft();
+      renderCompactWeek();
+    };
+  });
+
   document.querySelectorAll("[data-clear-row]").forEach(btn => {
     btn.onclick = () => {
       const rowIndex = Number(btn.dataset.clearRow);
+      state.planner[rowIndex].scale = 1;
       state.planner[rowIndex].foodId = "";
       state.planner[rowIndex].foodName = "";
       state.planner[rowIndex].tags = [];
@@ -444,9 +481,9 @@ function renderCompactWeek() {
   area.innerHTML = state.planner.map((row, index) => `
     <div class="week-cell">
       <h4>${index + 1}. ${escapeHtml(row.weekday)}</h4>
-      <div class="week-food">${escapeHtml(row.foodName || "—")}</div>
+      <div class="week-food">${escapeHtml(row.foodName || "—")}${row.foodName ? `<span class="scale-suffix">${escapeHtml(scaleSuffix(row.scale))}</span>` : ""}</div>
       ${row.tags && row.tags.length ? `<div class="tagline">${escapeHtml(row.tags.join(", "))}</div>` : ""}
-      ${row.hasRecipe || row.recipeId || row.foodId ? `<button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(row.recipeId || "")}" data-food-id="${escapeHtml(row.foodId || "")}">Näytä resepti</button>` : ""}
+      ${row.hasRecipe || row.recipeId || row.foodId ? `<button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(row.recipeId || "")}" data-food-id="${escapeHtml(row.foodId || "")}" data-scale="${normalizeScale(row.scale)}">Näytä resepti</button>` : ""}
     </div>
   `).join("");
   bindRecipeButtons();
@@ -793,9 +830,15 @@ function formatScaledQty(value) {
 
 function scaleIngredientLine(line, factor) {
   const p = parseIngredientLine(line);
-  if (p.empty) return { html: "", unscaled: false };
-  if (p.heading || (p.parsed && p.qty == null)) return { html: escapeHtml(p.raw), unscaled: false };
-  if (!p.parsed) return { html: `<span class="ingredient-unscaled">⚠ ${escapeHtml(p.raw.trim())}</span>`, unscaled: true };
+  if (p.empty) return { html: "", text: "", unscaled: false };
+  if (p.heading || (p.parsed && p.qty == null)) return { html: escapeHtml(p.raw), text: p.raw.trim(), unscaled: false };
+  if (!p.parsed) {
+    return {
+      html: `<span class="ingredient-unscaled">⚠ ${escapeHtml(p.raw.trim())}</span>`,
+      text: `${p.raw.trim()} (×${formatScaledQty(factor)})`,
+      unscaled: true
+    };
+  }
   const m = p.raw.trim().match(ING_QTY_RE);
   const lo = roundScaledQty(p.qty * factor, p.unit);
   const hi = p.qtyMax != null ? roundScaledQty(p.qtyMax * factor, p.unit) : null;
@@ -807,8 +850,27 @@ function scaleIngredientLine(line, factor) {
     rest = rest.replace(new RegExp(`\\((\\s*(?:à|á|a|n\\.|noin)?\\s*)(${ING_NUM})`, "i"),
       (_all, pre) => `(${pre}${formatScaledQty(roundScaledQty(p.packQty * factor, packUnit))}`);
   }
-  return { html: `<strong>${escapeHtml(qty)}</strong>${rest ? " " + escapeHtml(rest) : ""}`, unscaled: false };
+  return { html: `<strong>${escapeHtml(qty)}</strong>${rest ? " " + escapeHtml(rest) : ""}`, text: `${qty}${rest ? " " + rest : ""}`, unscaled: false };
 }
+
+// Koko aineslista tekstinä kertoimella (ostoslista). ⚠-rivit saavat perään "(×2)", jotta kertominen muistetaan.
+function scaleIngredientsText(text, factor) {
+  if (factor === 1) return String(text || "");
+  return String(text || "").replace(/\r/g, "").split("\n").map(line => scaleIngredientLine(line, factor).text).join("\n");
+}
+
+function normalizeScale(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0.1 && n <= 20 ? n : 1;
+}
+
+function scaleSuffix(scale) {
+  const n = normalizeScale(scale);
+  return n === 1 ? "" : ` ×${formatScaledQty(n)}`;
+}
+
+const SCALE_PRESETS = [0.5, 1, 2, 3];
+const SCALE_PRESET_LABELS = { 0.5: "½×", 1: "1×", 2: "2×", 3: "3×" };
 
 // Kerroin tekstistä: "1,5", "0.5", "2x", "×3". Kelpaa 0,1–20.
 function parseScaleFactor(value) {
@@ -845,6 +907,15 @@ function renderRecipeIngredients() {
 function setScaleFactor(factor) {
   state.scaleFactor = factor;
   renderRecipeIngredients();
+}
+
+// Reseptinäkymä avataan ruokalistalta päivän kertoimella; oma kerroin näkyy kentässä.
+function applyRecipeViewScale(scale) {
+  const n = normalizeScale(scale);
+  const input = document.getElementById("scaleCustom");
+  input.value = SCALE_PRESETS.includes(n) ? "" : formatScaledQty(n);
+  input.classList.remove("invalid");
+  setScaleFactor(n);
 }
 
 // Rivit joita jäsennin ei ymmärrä (tyhjät ja otsikot eivät ole virheitä).
@@ -2047,7 +2118,7 @@ function buildShoppingList() {
       missingRecipes.push(row.foodName);
       return;
     }
-    items.push(...splitIngredientsToItems(recipe.ingredients));
+    items.push(...splitIngredientsToItems(scaleIngredientsText(recipe.ingredients, normalizeScale(row.scale))));
   });
 
   state.shoppingListItems = items;
@@ -2098,7 +2169,8 @@ async function savePlanToFirestore(planName, entries) {
       recipeId: entry.recipeId || "",
       hasRecipe: !!entry.hasRecipe,
       eaten: !!entry.eaten,
-      eatenAt: entry.eaten ? new Date().toISOString() : ""
+      eatenAt: entry.eaten ? new Date().toISOString() : "",
+      scale: normalizeScale(entry.scale)
     }))
   });
   return ref.id;
@@ -2153,9 +2225,9 @@ function renderHistory() {
     const entries = (plan.entries || []).map(entry => `
       <div class="history-entry">
         <div>
-          <strong>${escapeHtml(entry.weekday)}</strong>: ${escapeHtml(entry.foodName)}
+          <strong>${escapeHtml(entry.weekday)}</strong>: ${escapeHtml(entry.foodName)}<span class="scale-suffix">${escapeHtml(scaleSuffix(entry.scale))}</span>
           ${entry.tags && entry.tags.length ? `<div class="tagline">${escapeHtml(entry.tags.join(", "))}</div>` : ""}
-          ${entry.hasRecipe || entry.recipeId ? `<div class="selected-actions"><button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(entry.recipeId || "")}" data-food-id="${escapeHtml(entry.foodId || "")}">Näytä resepti</button></div>` : ""}
+          ${entry.hasRecipe || entry.recipeId ? `<div class="selected-actions"><button class="ghost show-recipe-btn" data-recipe-id="${escapeHtml(entry.recipeId || "")}" data-food-id="${escapeHtml(entry.foodId || "")}" data-scale="${normalizeScale(entry.scale)}">Näytä resepti</button></div>` : ""}
         </div>
         <div>
           <label><input class="checkbox history-check" type="checkbox" data-plan-id="${escapeHtml(plan.planId)}" data-sequence="${escapeHtml(entry.sequence)}" ${entry.eaten ? "checked" : ""}> <span>Syöty</span></label>
@@ -2192,7 +2264,7 @@ function renderHistory() {
   bindRecipeButtons();
 }
 
-async function showRecipe(recipeId, foodId) {
+async function showRecipe(recipeId, foodId, scale = 1) {
   try {
     const recipe = await getRecipeByIdOrFood(recipeId || "", foodId || "");
     if (!recipe) {
@@ -2200,6 +2272,7 @@ async function showRecipe(recipeId, foodId) {
       return;
     }
     populateRecipeModal(recipe);
+    applyRecipeViewScale(scale);
     setRecipeModalMode("view");
     document.getElementById("recipeModal").classList.add("open");
   } catch (err) {
@@ -2209,7 +2282,7 @@ async function showRecipe(recipeId, foodId) {
 
 function bindRecipeButtons() {
   document.querySelectorAll(".show-recipe-btn").forEach(btn => {
-    btn.onclick = () => showRecipe(btn.dataset.recipeId || "", btn.dataset.foodId || "");
+    btn.onclick = () => showRecipe(btn.dataset.recipeId || "", btn.dataset.foodId || "", normalizeScale(btn.dataset.scale));
   });
 }
 
@@ -2219,7 +2292,7 @@ function closeRecipeModal() {
 }
 
 function clearPlanner() {
-  state.planner = state.planner.map(r => ({ ...r, filterTags: [], foodId: "", foodName: "", tags: [], recipeId: "", hasRecipe: false, eaten: false }));
+  state.planner = state.planner.map(r => ({ ...r, filterTags: [], foodId: "", foodName: "", tags: [], recipeId: "", hasRecipe: false, eaten: false, scale: 1 }));
   renderPlanner();
   renderCompactWeek();
   clearShoppingList();
