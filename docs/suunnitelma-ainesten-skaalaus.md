@@ -1,0 +1,122 @@
+# Suunnitelma: ainesten siivous ja reseptien skaalaus
+
+Tila: suunnitelma, ei toteutettu. Laadittu 13.12.2026.
+
+## Tavoite
+
+Reseptin ainekset voi kertoa tai jakaa kertoimella (esim. 2×, ½×) sovelluksessa ilman tekoälyä.
+Edellytys: Ainekset-teksti on yhtenäisessä rivimuodossa, jonka sovellus jäsentää. Nykyiset ~90 reseptiä
+siivotaan siihen muotoon kerran Clauden avulla.
+
+## Päätökset
+
+- Ei erillistä numerokenttää: Ainekset-teksti pysyy ainoana totuutena, sovellus jäsentää sen skaalaushetkellä.
+- Ei annosmäärä-kenttää; skaalaus pelkällä kertoimella.
+- Tekoäly käsittelee vain Ainekset-kentän. Valmistus, Huomiot, tagit ja valmistuskerrat eivät lähde
+  käsittelyyn eivätkä muutu.
+- Tekoäly: Claude.
+- Skaalatut määrät desimaalipilkulla, yksiköitä ei muunneta (12 dl pysyy 12 dl:nä).
+- Skaalaus ostoslistaan tehdään myöhemmin omana vaiheenaan.
+
+## Rivimuoto (sopimus tekoälyn, jäsentimen ja käsin kirjoittamisen välillä)
+
+Yksi aines per rivi. Määrä aina rivin alussa.
+
+| Tyyppi | Esimerkki | Skaalataan |
+|---|---|---|
+| Määrä + yksikkö + aines | `2 dl kermaa` | kyllä |
+| Desimaali | `0,5 tl suolaa` | kyllä |
+| Väli | `2–3 porkkanaa` | kyllä, molemmat päät |
+| Kappalemäärä ilman yksikköä | `2 sipulia` | kyllä |
+| Pakkauskoko suluissa yksikön jälkeen | `1 prk (400 g) tomaattimurskaa` | kyllä, myös sulkeiden määrä |
+| Lisätieto pilkun jälkeen (ei numeroita) | `2 sipulia, hienonnettuna` | määrä kyllä |
+| Ei määrää | `suolaa ja pippuria`, `ripaus muskottia` | ei |
+| Ryhmäotsikko | `Kastike:` | ei (ei näy ostoslistassa) |
+
+Sallitut yksiköt: g, kg, ml, cl, dl, l, mm, tl, rkl, kpl, prk, pkt, ps, rs, tlk, pullo, nippu, oksa, viipale, kynsi.
+Ei murtolukuja (½, 1/2 → 0,5), ei luettelomerkkejä, ei puolipisteitä (ostoslista pilkkoo puolipisteestä).
+
+## Skaalauksen pyöristys
+
+- Kappalemäärät (kpl tai ei yksikköä, myös kynsi, viipale, prk, pkt, ps, rs, tlk, pullo, nippu, oksa):
+  ylöspäin kokonaiseen (½ × 1 muna → 1 muna).
+- g, ml: kokonaislukuun.
+- Muut: alle 1 kaksi desimaalia (0,25 tl), muuten yksi desimaali (1,5 dl). Turhat nollat pois (2,0 → 2).
+
+## Vaiheet
+
+### Vaihe 1 – siivousvienti, tuonti ja jäsennin (koodia)
+
+1. **Jäsennin** (`parseIngredientLine`): palauttaa `{qty, qtyMax, unit, packQty, packUnit, name, note, heading, parsed}`.
+   Yhteinen tuonnin tarkistukselle ja skaalaukselle.
+2. **Ostoslista**: `splitIngredientsToItems` ohittaa ryhmäotsikkorivit (`…:`). Pakollinen ennen ensimmäistä tuontia.
+3. **Siivousvienti** reseptien hallintaan ("Vie ainekset siivottavaksi"): vain tunniste, nimi (kontekstiksi)
+   ja Ainekset, alussa tämän tiedoston prompti. Jaa tiedostona / kopioi.
+   Muoto:
+   ```
+   === RESEPTI <recipeId> | <nimi>
+   <ainekset>
+   === LOPPU
+   ```
+4. **Tuonti** ("Tuo siivotut ainekset"): liitä teksti tai valitse tiedosto. Useita liitoksia peräkkäin sallittu
+   (Claude palauttaa erissä). Esikatselu reseptikohtaisesti: vanha ja uusi rinnakkain, varoitukset
+   (tuntematon tunniste, nimi eri, jäsentämättömät rivit, rivimäärä muuttui paljon).
+   Napit: Hyväksy / Ohita per resepti, "Hyväksy kaikki ilman varoituksia".
+   Tallennus: `ingredients` = uusi, `ingredientsBeforeCleanup` = vanha (vain jos kenttää ei vielä ole), `updatedAt`.
+   Muihin kenttiin ei kosketa.
+
+### Vaihe 2 – siivous (käyttäjä)
+
+1. Varmuuskopio: nykyinen "Jaa tiedostona" ilman suodatusta → tiedosto talteen.
+2. Siivousvienti → Claude + prompti alla. Claude palauttaa 30 reseptin erissä, "jatka" seuraavaan.
+3. Jokainen erä tuodaan ja tarkistetaan esikatselussa.
+
+### Vaihe 3 – skaalaus reseptinäkymään (koodia)
+
+- Ainekset-osion yläpuolelle: ½×, 1×, 2×, 3× ja vapaa kerroin (`type="text" inputmode="decimal"`, pilkku ja piste).
+- Skaalattu lista on väliaikainen näkymä, tallennettu resepti ei muutu. Kerroin näkyy selvästi.
+- Jäsentämättömät rivit näytetään sellaisinaan ja merkitään (esim. harmaa ⚠).
+- Huomautus: valmistusohjeen määriä, aikoja ja lämpötiloja ei skaalata.
+
+### Myöhemmin
+
+- Skaalaus ostoslistaan (kerroin per ruokalistan päivä).
+- Muokkausnäkymä varoittaa riveistä, joita jäsennin ei ymmärrä.
+
+## Prompti Claudelle (siivousviennin alkuun)
+
+```
+Tämä tiedosto sisältää ruokaohjelmani reseptien ainesosalistat. Tehtäväsi on muuttaa jokaisen reseptin
+ainesosalista yhtenäiseen rivimuotoon, jotta ohjelma voi jatkossa kertoa määrät kertoimella.
+
+Syöte: jokainen resepti on lohko
+=== RESEPTI <tunniste> | <nimi>
+<ainesosat>
+=== LOPPU
+
+Palauta täsmälleen samat lohkot samassa järjestyksessä, samoilla tunniste- ja nimiriveillä. Muuta vain
+lohkon sisällä olevat ainesrivit. Älä lisää lohkojen sisään mitään muuta.
+
+Rivisäännöt:
+1. Yksi aines per rivi. Määrä rivin alussa, sitten yksikkö, sitten aines: "2 dl kermaa".
+   "Kermaa 2 dl" → "2 dl kermaa".
+2. Määrä on kokonaisluku tai desimaaliluku desimaalipilkulla. Murtoluvut desimaaleiksi: ½ ja 1/2 → 0,5,
+   1 1/2 → 1,5, ¼ → 0,25.
+3. Välit ajatusviivalla: "2–3 porkkanaa".
+4. Yksikkö vain tästä listasta, lyhenteenä: g, kg, ml, cl, dl, l, mm, tl, rkl, kpl, prk, pkt, ps, rs, tlk,
+   pullo, nippu, oksa, viipale, kynsi. Muunna kirjoitusasut: "ruokalusikka" → rkl, "teelusikka" → tl,
+   "gramma" → g, "purkki" → prk, "paketti" → pkt, "pussi" → ps, "rasia" → rs, "tölkki" → tlk.
+   Kappaleina laskettavat ilman yksikköä: "2 sipulia".
+5. Pakkauskoko sulkeisiin heti yksikön jälkeen: "1 prk (400 g) tomaattimurskaa".
+6. Lisätiedot pilkun jälkeen ilman numeroita: "2 sipulia, hienonnettuna".
+7. Jos määrää ei ole, älä keksi sitä: "suolaa", "pippuria maun mukaan", "ripaus muskottia".
+8. Ryhmäotsikot omalle rivilleen kaksoispisteeseen päättyen ("Kastike:"), tyhjä rivi ennen otsikkoa.
+9. Ei luettelomerkkejä, numerointia eikä puolipisteitä.
+10. Älä muuta määriä, aineksia tai niiden järjestystä, älä yhdistä tai poista rivejä, älä muunna yksiköitä
+    toisiksi (dl pysyy dl:nä). Korjaa vain muoto ja ilmeiset kirjoitusvirheet.
+11. Jos rivi on niin epäselvä, ettet voi muotoilla sitä varmasti, jätä se ennalleen.
+
+Käsittele 30 reseptiä kerrallaan. Kirjoita jokaisen erän jälkeen lohkojen ulkopuolelle lyhyt lista
+"Tarkistettavat:" resepteistä ja riveistä, jotka jätit ennalleen tai joissa jouduit tulkitsemaan.
+Odota, että kirjoitan "jatka", ennen seuraavaa erää.
+```
