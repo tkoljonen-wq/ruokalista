@@ -40,7 +40,9 @@ const state = {
   logEditingId: null,
   logRating: 0,
   logLoadToken: null,
-  logLoadPromise: null
+  logLoadPromise: null,
+  cleanupItems: [],
+  cleanupBusy: false
 };
 
 const SECTION_ORDER_STORAGE_KEY = "mita-tanaan-syotaisiin-section-order-manual-v1";
@@ -678,6 +680,365 @@ async function copyExport(builder, statusId) {
   }
 }
 
+// ---- Ainesrivien muoto, jäsennin ja siivous tekoälyllä (docs/suunnitelma-ainesten-skaalaus.md) ----
+
+// Rivisäännöt 1–11: yhteinen siivousviennille, yksittäisen reseptin siistimiselle (1–11)
+// ja uuden reseptin tuonnille (1–9), jotta säännöt eivät pääse eroamaan.
+const INGREDIENT_FORMAT_RULES = [
+  'Yksi aines per rivi. Määrä rivin alussa, sitten yksikkö, sitten aines: "2 dl kermaa".\n   "Kermaa 2 dl" → "2 dl kermaa".',
+  "Määrä on kokonaisluku tai desimaaliluku desimaalipilkulla. Murtoluvut desimaaleiksi: ½ ja 1/2 → 0,5,\n   1 1/2 → 1,5, ¼ → 0,25.",
+  'Välit ajatusviivalla: "2–3 porkkanaa".',
+  'Yksikkö vain tästä listasta, lyhenteenä: g, kg, ml, cl, dl, l, mm, tl, rkl, kpl, prk, pkt, ps, rs, tlk,\n   pullo, nippu, oksa, viipale, kynsi. Muunna kirjoitusasut: "ruokalusikka" → rkl, "teelusikka" → tl,\n   "gramma" → g, "purkki" → prk, "paketti" → pkt, "pussi" → ps, "rasia" → rs, "tölkki" → tlk.\n   Kappaleina laskettavat ilman yksikköä: "2 sipulia".',
+  'Pakkauskoko sulkeisiin heti yksikön jälkeen: "1 prk (400 g) tomaattimurskaa".',
+  'Lisätiedot pilkun jälkeen ilman numeroita: "2 sipulia, hienonnettuna".',
+  'Jos määrää ei ole, älä keksi sitä: "suolaa", "pippuria maun mukaan", "ripaus muskottia".',
+  'Ryhmäotsikot omalle rivilleen kaksoispisteeseen päättyen ("Kastike:"), tyhjä rivi ennen otsikkoa.',
+  "Ei luettelomerkkejä, numerointia eikä puolipisteitä.",
+  "Älä muuta määriä, aineksia tai niiden järjestystä, älä yhdistä tai poista rivejä, älä muunna yksiköitä\n    toisiksi (dl pysyy dl:nä). Korjaa vain muoto ja ilmeiset kirjoitusvirheet.",
+  "Jos rivi on niin epäselvä, ettet voi muotoilla sitä varmasti, jätä se ennalleen."
+];
+
+function ingredientRulesText(count = INGREDIENT_FORMAT_RULES.length) {
+  return "Rivisäännöt:\n" + INGREDIENT_FORMAT_RULES.slice(0, count).map((r, i) => `${i + 1}. ${r}`).join("\n");
+}
+
+// Yksikön kirjoitusasu → kanoninen yksikkö (sanayksiköt myös partitiivissa: "2 kynttä").
+const INGREDIENT_UNITS = {
+  g: "g", kg: "kg", ml: "ml", cl: "cl", dl: "dl", l: "l", mm: "mm", tl: "tl", rkl: "rkl", kpl: "kpl",
+  prk: "prk", pkt: "pkt", ps: "ps", rs: "rs", tlk: "tlk",
+  pullo: "pullo", pulloa: "pullo", nippu: "nippu", nippua: "nippu", oksa: "oksa", oksaa: "oksa",
+  viipale: "viipale", viipaletta: "viipale", kynsi: "kynsi", "kynttä": "kynsi"
+};
+const ING_NUM = "\\d+(?:[.,]\\d+)?";
+const ING_QTY_RE = new RegExp(`^(${ING_NUM})(?:\\s*[–-]\\s*(${ING_NUM}))?(?=[\\s(]|$)\\s*(.*)$`);
+const ING_PACK_RE = new RegExp(`^\\((${ING_NUM})\\s*([^\\d\\s()]+)\\)\\s*(.*)$`);
+
+function ingredientNumber(value) {
+  return Number(String(value).replace(",", "."));
+}
+
+// Numerot aineksen nimessä/lisätiedossa jäisivät skaalaamatta → rivi merkitään jäsentämättömäksi.
+// Poikkeus: rasvaprosentti ("kermaa 35 %").
+function hasStrayDigits(text) {
+  return /\d/.test(String(text || "").replace(/\d+(?:[.,]\d+)?\s*%/g, ""));
+}
+
+function splitIngredientNote(text) {
+  const idx = text.indexOf(",");
+  if (idx < 0) return { name: text.trim(), note: "" };
+  return { name: text.slice(0, idx).trim(), note: text.slice(idx + 1).trim() };
+}
+
+// Jäsentää yhden ainesrivin. parsed=false: rivi ei ole sovitussa muodossa (ei skaalata, merkitään ⚠).
+function parseIngredientLine(line) {
+  const raw = String(line ?? "").replace(/\r/g, "");
+  const text = raw.trim();
+  const result = {
+    raw, qty: null, qtyMax: null, unit: null, unitText: "", packQty: null, packUnit: null,
+    name: "", note: "", heading: false, empty: false, parsed: true
+  };
+  if (!text) return { ...result, empty: true };
+  if (/^[•*–-]\s/.test(text) || /^\d+[.)]\s/.test(text) || /[;½¼¾⅓⅔⅛]/.test(text) || /\d\s*\/\s*\d/.test(text)) {
+    return { ...result, name: text, parsed: false };
+  }
+  if (text.endsWith(":") && !/^\d/.test(text)) {
+    return { ...result, name: text.slice(0, -1).trim(), heading: true };
+  }
+  const m = text.match(ING_QTY_RE);
+  if (!m) {
+    return { ...result, ...splitIngredientNote(text), parsed: !hasStrayDigits(text) };
+  }
+  result.qty = ingredientNumber(m[1]);
+  result.qtyMax = m[2] ? ingredientNumber(m[2]) : null;
+  let rest = m[3] || "";
+  const unitMatch = rest.match(/^([^\s(]+)(?=[\s(]|$)\s*(.*)$/);
+  if (unitMatch) {
+    const unit = INGREDIENT_UNITS[unitMatch[1].toLowerCase().replace(/\.$/, "")];
+    if (unit) {
+      result.unit = unit;
+      result.unitText = unitMatch[1];
+      rest = unitMatch[2];
+    }
+  }
+  const pack = rest.match(ING_PACK_RE);
+  if (pack) {
+    result.packQty = ingredientNumber(pack[1]);
+    result.packUnit = pack[2];
+    rest = pack[3];
+  }
+  Object.assign(result, splitIngredientNote(rest));
+  if (!result.name || hasStrayDigits(rest)) result.parsed = false;
+  return result;
+}
+
+// Rivit joita jäsennin ei ymmärrä (tyhjät ja otsikot eivät ole virheitä).
+function unparsedIngredientLines(text) {
+  return String(text || "").replace(/\r/g, "").split("\n")
+    .map(line => parseIngredientLine(line))
+    .filter(p => !p.empty && !p.parsed)
+    .map(p => p.raw.trim());
+}
+
+function ingredientLineCount(text) {
+  return String(text || "").replace(/\r/g, "").split(/\n|;/)
+    .map(line => parseIngredientLine(line))
+    .filter(p => !p.empty && !p.heading).length;
+}
+
+function normalizeIngredientsBlock(text) {
+  return String(text || "").replace(/\r/g, "").split("\n").map(l => l.replace(/\s+$/, "")).join("\n").trim();
+}
+
+// ---- Siivousvienti: kaikki listan reseptit, vain tunniste, nimi ja Ainekset ----
+
+function cleanupExportPrompt(count) {
+  return [
+    "Tämä tiedosto sisältää ruokaohjelmani reseptien ainesosalistat. Tehtäväsi on muuttaa jokaisen reseptin",
+    "ainesosalista yhtenäiseen rivimuotoon, jotta ohjelma voi jatkossa kertoa määrät kertoimella.",
+    "",
+    "Syöte: jokainen resepti on lohko",
+    "=== RESEPTI <tunniste> | <nimi>",
+    "<ainesosat>",
+    "=== LOPPU",
+    "",
+    "Palauta täsmälleen samat lohkot samassa järjestyksessä, samoilla tunniste- ja nimiriveillä. Muuta vain",
+    "lohkon sisällä olevat ainesrivit. Älä lisää lohkojen sisään mitään muuta.",
+    "",
+    ingredientRulesText(),
+    "",
+    "Käsittele 30 reseptiä kerrallaan. Kirjoita jokaisen erän jälkeen lohkojen ulkopuolelle lyhyt lista",
+    '"Tarkistettavat:" resepteistä ja riveistä, jotka jätit ennalleen tai joissa jouduit tulkitsemaan.',
+    'Odota, että kirjoitan "jatka", ennen seuraavaa erää.',
+    "",
+    `Reseptejä tiedostossa: ${count}.`
+  ].join("\n");
+}
+
+function getCleanupExportRecipes() {
+  return getFilteredRecipes().filter(r => String(r.ingredients || "").trim());
+}
+
+async function buildCleanupExport() {
+  const recipes = getCleanupExportRecipes();
+  if (!recipes.length) {
+    setStatus("cleanupExportStatus", "Listalla ei ole reseptejä, joilla on ainekset.", false);
+    return null;
+  }
+  const blocks = recipes.map(r =>
+    `=== RESEPTI ${r.recipeId} | ${String(r.name || "").replace(/\s+/g, " ").trim()}\n${normalizeIngredientsBlock(r.ingredients)}\n=== LOPPU`
+  );
+  return {
+    key: "",
+    text: `${cleanupExportPrompt(recipes.length)}\n\n${blocks.join("\n\n")}\n`,
+    fileName: `ainekset-siivottavaksi-${todayIsoDate()}.txt`
+  };
+}
+
+// ---- Siivottujen ainesten tuonti: esikatselu, hyväksyntä reseptikohtaisesti ----
+
+function parseCleanupBlocks(text) {
+  const blocks = [];
+  let cur = null;
+  const finish = (unterminated) => {
+    const lines = cur.lines.join("\n").replace(/\n{3,}/g, "\n\n");
+    blocks.push({ recipeId: cur.recipeId, name: cur.name, text: normalizeIngredientsBlock(lines), unterminated });
+    cur = null;
+  };
+  String(text || "").replace(/\r/g, "").split("\n").forEach(line => {
+    const t = line.trim();
+    if (t.startsWith("```")) return;
+    const start = t.match(/^===\s*RESEPTI\s+(\S+)\s*(?:\|\s*(.*))?$/i);
+    if (start) {
+      if (cur) finish(true);
+      cur = { recipeId: start[1], name: (start[2] || "").trim(), lines: [] };
+      return;
+    }
+    if (/^===\s*LOPPU\s*$/i.test(t)) {
+      if (cur) finish(false);
+      return;
+    }
+    if (cur) cur.lines.push(line);
+  });
+  if (cur) finish(true);
+  return blocks;
+}
+
+async function buildCleanupItem(block) {
+  let recipe = state.recipes.find(r => r.recipeId === block.recipeId) || null;
+  if (!recipe) recipe = await getRecipeByIdOrFood(block.recipeId, "");
+  const oldText = normalizeIngredientsBlock(recipe?.ingredients);
+  const warnings = [];
+  const unparsed = unparsedIngredientLines(block.text);
+  if (!recipe) warnings.push("Tuntematon tunniste – reseptiä ei löydy, ei voi tallentaa.");
+  if (recipe && block.name && normalizeRecipeName(block.name) !== normalizeRecipeName(recipe.name)) {
+    warnings.push(`Nimi eri: tuonnissa "${block.name}", sovelluksessa "${recipe.name}".`);
+  }
+  if (block.unterminated) warnings.push("Lohkon loppumerkki (=== LOPPU) puuttuu – vastaus voi olla katkennut.");
+  if (!block.text) warnings.push("Siivottu aineslista on tyhjä.");
+  if (unparsed.length) warnings.push(`Jäsentämättömiä rivejä: ${unparsed.length} (merkitty ⚠).`);
+  if (recipe && block.text) {
+    const before = ingredientLineCount(oldText);
+    const after = ingredientLineCount(block.text);
+    if (after < before || after - before > Math.max(2, Math.ceil(before * 0.3))) {
+      warnings.push(`Rivimäärä muuttui: ${before} → ${after}.`);
+    }
+  }
+  const same = !!recipe && oldText === block.text;
+  return {
+    recipeId: block.recipeId,
+    name: recipe?.name || block.name || block.recipeId,
+    oldText,
+    newText: block.text,
+    canSave: !!recipe && !!block.text,
+    warnings,
+    unparsed: new Set(unparsed),
+    status: same ? "same" : "pending",
+    error: ""
+  };
+}
+
+async function readCleanupImport(text) {
+  const blocks = parseCleanupBlocks(text);
+  if (!blocks.length) {
+    setStatus("cleanupImportStatus", "Tekstistä ei löytynyt yhtään === RESEPTI -lohkoa.", false);
+    return;
+  }
+  setStatus("cleanupImportStatus", "Luetaan...");
+  try {
+    let added = 0;
+    for (const block of blocks) {
+      const item = await buildCleanupItem(block);
+      const idx = state.cleanupItems.findIndex(i => i.recipeId === item.recipeId);
+      if (idx >= 0) state.cleanupItems[idx] = item;
+      else { state.cleanupItems.push(item); added++; }
+    }
+    document.getElementById("cleanupImportText").value = "";
+    const warned = state.cleanupItems.filter(i => i.status === "pending" && i.warnings.length).length;
+    setStatus("cleanupImportStatus", `Luettu ${blocks.length} reseptiä (${added} uutta). Varoituksia odottavissa: ${warned}.`);
+    renderCleanupImport();
+  } catch (err) {
+    console.error(err);
+    setStatus("cleanupImportStatus", err.message || "Lukeminen epäonnistui", false);
+  }
+}
+
+function renderCleanupNewText(item) {
+  return item.newText.split("\n").map(line => {
+    const t = line.trim();
+    if (t && item.unparsed.has(t)) return `<span class="ingredient-unparsed">⚠ ${escapeHtml(line)}</span>`;
+    return escapeHtml(line);
+  }).join("\n");
+}
+
+const CLEANUP_STATUS_LABELS = { saved: "Tallennettu", skipped: "Ohitettu", same: "Ei muutoksia", error: "Virhe" };
+
+function renderCleanupImport() {
+  const area = document.getElementById("cleanupPreviewList");
+  const items = state.cleanupItems;
+  const count = s => items.filter(i => i.status === s).length;
+  document.getElementById("cleanupSummary").textContent = items.length
+    ? `Odottaa: ${count("pending")} · Tallennettu: ${count("saved")} · Ohitettu: ${count("skipped")} · Ei muutoksia: ${count("same")}${count("error") ? ` · Virhe: ${count("error")}` : ""}`
+    : "";
+  const acceptable = items.filter(i => i.status === "pending" && i.canSave && !i.warnings.length).length;
+  const acceptAllBtn = document.getElementById("cleanupAcceptAllBtn");
+  acceptAllBtn.textContent = `Hyväksy kaikki ilman varoituksia (${acceptable})`;
+  acceptAllBtn.disabled = !acceptable || state.cleanupBusy;
+
+  area.innerHTML = items.map((item, index) => {
+    const open = item.status === "pending" || item.status === "error";
+    const badge = item.status === "pending"
+      ? (item.warnings.length ? `<span class="cleanup-badge warn">Varoituksia</span>` : `<span class="cleanup-badge">Odottaa</span>`)
+      : `<span class="cleanup-badge ${item.status}">${CLEANUP_STATUS_LABELS[item.status]}</span>`;
+    return `
+      <div class="cleanup-item ${item.status}">
+        <div class="cleanup-item-head"><strong>${escapeHtml(item.name)}</strong>${badge}</div>
+        ${item.error ? `<div class="status err">${escapeHtml(item.error)}</div>` : ""}
+        ${open && item.warnings.length ? `<ul class="cleanup-warnings">${item.warnings.map(w => `<li>⚠ ${escapeHtml(w)}</li>`).join("")}</ul>` : ""}
+        ${open ? `
+          <div class="cleanup-compare">
+            <div><div class="small muted">Nyt</div><div class="recipe-block cleanup-text">${escapeHtml(item.oldText || "(ei aineksia)")}</div></div>
+            <div><div class="small muted">Siivottu</div><div class="recipe-block cleanup-text">${renderCleanupNewText(item) || "(tyhjä)"}</div></div>
+          </div>` : ""}
+        <div class="modal-actions" style="margin:8px 0 0;">
+          ${open ? `<button data-cleanup-accept="${index}" ${item.canSave && !state.cleanupBusy ? "" : "disabled"}>Hyväksy</button>
+                    <button class="secondary" data-cleanup-skip="${index}" ${state.cleanupBusy ? "disabled" : ""}>Ohita</button>` : ""}
+          ${item.status === "skipped" ? `<button class="secondary" data-cleanup-undo="${index}">Peru ohitus</button>` : ""}
+        </div>
+      </div>`;
+  }).join("");
+
+  area.querySelectorAll("[data-cleanup-accept]").forEach(btn => btn.onclick = async () => {
+    await acceptCleanupItems([state.cleanupItems[Number(btn.dataset.cleanupAccept)]]);
+  });
+  area.querySelectorAll("[data-cleanup-skip]").forEach(btn => btn.onclick = () => {
+    const item = state.cleanupItems[Number(btn.dataset.cleanupSkip)];
+    item.status = "skipped";
+    item.error = "";
+    renderCleanupImport();
+  });
+  area.querySelectorAll("[data-cleanup-undo]").forEach(btn => btn.onclick = () => {
+    state.cleanupItems[Number(btn.dataset.cleanupUndo)].status = "pending";
+    renderCleanupImport();
+  });
+}
+
+// Tallentaa vain Ainekset-kentän. Alkuperäinen teksti talteen ingredientsBeforeCleanup-kenttään
+// ensimmäisellä kerralla. Jos aineksia on muutettu esikatselun jälkeen, tallennus estetään.
+async function saveCleanupItem(item) {
+  const ref = doc(db, "recipes", item.recipeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error("Reseptiä ei enää löydy.");
+  const data = snap.data();
+  const current = String(data.ingredients || "");
+  if (normalizeIngredientsBlock(current) !== item.oldText) {
+    throw new Error("Reseptin aineksia on muutettu esikatselun jälkeen – lue erä uudelleen.");
+  }
+  const payload = { ingredients: item.newText, updatedAt: serverTimestamp() };
+  if (data.ingredientsBeforeCleanup === undefined) payload.ingredientsBeforeCleanup = current;
+  await updateDoc(ref, payload);
+  const local = state.recipes.find(r => r.recipeId === item.recipeId);
+  if (local) {
+    if (local.ingredientsBeforeCleanup === undefined) local.ingredientsBeforeCleanup = current;
+    local.ingredients = item.newText;
+  }
+}
+
+async function acceptCleanupItems(items) {
+  if (state.cleanupBusy || !items.length) return;
+  state.cleanupBusy = true;
+  renderCleanupImport();
+  let saved = 0;
+  let failed = 0;
+  for (const item of items) {
+    setStatus("cleanupImportStatus", `Tallennetaan ${saved + failed + 1}/${items.length}...`);
+    try {
+      await saveCleanupItem(item);
+      item.status = "saved";
+      item.error = "";
+      saved++;
+    } catch (err) {
+      console.error(err);
+      item.status = "error";
+      item.error = err.message || "Tallennus epäonnistui";
+      failed++;
+    }
+  }
+  state.cleanupBusy = false;
+  lastExport = { key: "", text: "", fileName: "" };
+  setStatus("cleanupImportStatus", `Tallennettu ${saved}${failed ? `, epäonnistui ${failed}` : ""}.`, !failed);
+  renderCleanupImport();
+  renderRecipeManager();
+}
+
+function openCleanupImport() {
+  document.getElementById("cleanupImportModal").classList.add("open");
+  renderCleanupImport();
+}
+
+function closeCleanupImport() {
+  document.getElementById("cleanupImportModal").classList.remove("open");
+}
+
 
 function syncRecipeManagerUi() {
   const panel = document.getElementById("recipeManagerPanel");
@@ -716,6 +1077,7 @@ function renderRecipeManager() {
   const filtered = getFilteredRecipes();
   document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
   document.getElementById("recipeExportCount").textContent = String(filtered.length);
+  document.getElementById("cleanupExportCount").textContent = String(getCleanupExportRecipes().length);
   if (!filtered.length) {
     area.innerHTML = `<div class="recipe-empty">${state.includeInactiveRecipes ? "Hakuehdolla ei löytynyt reseptejä." : "Hakuehdolla ei löytynyt aktiivisia reseptejä."}</div>`;
     return;
@@ -1345,7 +1707,7 @@ function splitIngredientsToItems(text) {
     .replace(/\r/g, "\n")
     .split(/\n|;/)
     .map(line => line.replace(/^\s*[•\-*]\s*/, "").trim())
-    .filter(Boolean);
+    .filter(line => line && !parseIngredientLine(line).heading);
 }
 
 function renderShoppingList() {
@@ -1727,6 +2089,28 @@ document.getElementById("shareRecipeBtn").addEventListener("click", () => shareE
 document.getElementById("copyRecipeBtn").addEventListener("click", () => copyExport(buildCurrentRecipeExport, "recipeExportModalStatus"));
 document.getElementById("shareRecipesBtn").addEventListener("click", () => shareExport(buildListExport, "recipeExportStatus"));
 document.getElementById("copyRecipesBtn").addEventListener("click", () => copyExport(buildListExport, "recipeExportStatus"));
+document.getElementById("shareCleanupBtn").addEventListener("click", () => shareExport(buildCleanupExport, "cleanupExportStatus"));
+document.getElementById("copyCleanupBtn").addEventListener("click", () => copyExport(buildCleanupExport, "cleanupExportStatus"));
+document.getElementById("openCleanupImportBtn").addEventListener("click", openCleanupImport);
+document.getElementById("closeCleanupImportBtn").addEventListener("click", closeCleanupImport);
+document.getElementById("cleanupReadBtn").addEventListener("click", () => readCleanupImport(document.getElementById("cleanupImportText").value));
+document.getElementById("cleanupFileBtn").addEventListener("click", () => document.getElementById("cleanupFileInput").click());
+document.getElementById("cleanupFileInput").addEventListener("change", async e => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (file) await readCleanupImport(await file.text());
+});
+document.getElementById("cleanupAcceptAllBtn").addEventListener("click", () =>
+  acceptCleanupItems(state.cleanupItems.filter(i => i.status === "pending" && i.canSave && !i.warnings.length)));
+document.getElementById("cleanupClearBtn").addEventListener("click", () => {
+  if (state.cleanupBusy) return;
+  state.cleanupItems = [];
+  setStatus("cleanupImportStatus", "");
+  renderCleanupImport();
+});
+document.getElementById("cleanupImportModal").addEventListener("click", e => {
+  if (e.target.id === "cleanupImportModal") closeCleanupImport();
+});
 document.getElementById("saveRecipeBtn").addEventListener("click", saveRecipeEdits);
 document.getElementById("archiveRecipeBtn").addEventListener("click", archiveCurrentRecipe);
 document.getElementById("restoreRecipeBtn").addEventListener("click", () => restoreRecipe(""));
@@ -1748,7 +2132,7 @@ document.getElementById("recipeModal").addEventListener("click", e => {
 });
 
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") closeRecipeModal();
+  if (e.key === "Escape") { closeRecipeModal(); closeCleanupImport(); }
 });
 
 // Poistetaan mahdolliset vanhentuneet redirect-tilat jotka aiheuttavat kirjautumislooppia

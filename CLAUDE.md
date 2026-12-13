@@ -53,7 +53,7 @@ A single `state` object in `app.js` holds all runtime data:
 
 - `tags` — doc id = tag name; `{name, description, active, createdAt}`. Tag names can't contain `/`.
 - `foods` — `{name, active, tags[], recipeId, createdAt, updatedAt}`
-- `recipes` — doc id = `recipeId` (UUID); `{recipeId, name, normalizedName, active, ingredients, instructions, notes, createdAt, updatedAt}`
+- `recipes` — doc id = `recipeId` (UUID); `{recipeId, name, normalizedName, active, ingredients, instructions, notes, createdAt, updatedAt}`; `ingredientsBeforeCleanup` = original ingredients, written once by the AI cleanup import
 - `recipes/{recipeId}/logs` — cooking-log entries ("Valmistuskerrat"): `{date (YYYY-MM-DD), changes[] (deviations from the base recipe), rating 0–5, comment, authorUid, authorName, active, createdAt, updatedAt}`. Recipe doc keeps a denormalized `logSummary {count, lastDate, lastRating}` for the recipe list, recomputed after each log save/hide.
 - `plans` — `{planName, entries[], createdAt, updatedAt}`; each entry `{sequence, weekday, foodId, foodName, tags[], recipeId, hasRecipe, eaten, eatenAt}`
 
@@ -70,6 +70,7 @@ A single `state` object in `app.js` holds all runtime data:
 - **Re-login reminder** — `renderReloginReminder()` shows a banner only to the owner (`RELOGIN_REMINDER_UID`, a Firebase uid — no email in client code) counting down 3 months from `user.metadata.lastSignInTime`. Purpose: the Google OAuth client is deleted after 6 months without a real Google sign-in (token refresh does not count).
 - **Draft persistence** — `state.planner`, `state.shoppingListItems` and the plan name/day inputs are saved to `localStorage` key `mita-tanaan-syotaisiin-draft-v1` on every change and restored after sign-in.
 - **Recipe export** — "Jaa"/"Kopioi" in the recipe modal and "Vie listan reseptit" in the recipe manager (exports the currently filtered list: search + tag filter + passivoidut toggle). Builds one Markdown document with an AI reading guide at the top, incl. active cooking logs. Shared as a `.txt` file via Web Share (Android Chrome does not share `.md`), falls back to download; or copied to clipboard. No import back.
+- **Ingredient line format** — plan in `docs/suunnitelma-ainesten-skaalaus.md`. `INGREDIENT_FORMAT_RULES` (rules shared by all AI prompts) and `parseIngredientLine()` in `app.js`. Cleanup export ("Jaa/Kopioi siivottavaksi", filtered list, `=== RESEPTI id | nimi … === LOPPU` blocks) and import modal (preview, accept/skip per recipe; saves only `ingredients`, refuses if the stored text changed after preview). Shopping list skips heading lines (`Kastike:`).
 - **Section reordering** — card sections in `index.html` can be reordered by the user; order is persisted in `localStorage` under key `mita-tanaan-syotaisiin-section-order-manual-v1`. Headings are renumbered at runtime.
 - **XSS protection** — all user/Firestore content rendered into HTML goes through `escapeHtml()`.
 - **Service worker** — network-first: always fetches from network, caches on success, falls back to cache only when offline. Skips `/__/` (Firebase Auth) and cross-origin requests.

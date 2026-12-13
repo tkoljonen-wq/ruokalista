@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13b</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13c</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -115,6 +115,13 @@
             <button id="copyRecipesBtn" class="secondary">Kopioi tekstinä</button>
           </div>
           <div id="recipeExportStatus"></div>
+          <div class="recipe-export-row">
+            <span class="small muted">Ainesten siivous tekoälyllä (<span id="cleanupExportCount">0</span> reseptiä):</span>
+            <button id="shareCleanupBtn" class="secondary">Jaa siivottavaksi</button>
+            <button id="copyCleanupBtn" class="secondary">Kopioi siivottavaksi</button>
+            <button id="openCleanupImportBtn" class="ghost">Tuo siivotut ainekset</button>
+          </div>
+          <div id="cleanupExportStatus"></div>
           <div class="small muted" style="margin-top:8px;">Muokkauksessa resepti säilyy samana tietueena. Passivointi poistaa reseptin aktiivikäytöstä.</div>
           <div id="recipeManagerStatus"></div>
           <div id="recipeManagerList" class="recipe-list"></div>
@@ -291,6 +298,31 @@
           <button id="saveRecipeBtn">Tallenna muutokset</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="cleanupImportModal" class="modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2>Tuo siivotut ainekset</h2>
+          <div class="tagline">Liitä Clauden vastaus (yksi tai useampi erä) tai valitse tiedosto. Mitään ei tallenneta ennen kuin hyväksyt reseptin. Vain Ainekset-kenttä muuttuu.</div>
+        </div>
+        <button id="closeCleanupImportBtn" class="secondary">Sulje</button>
+      </div>
+      <textarea id="cleanupImportText" placeholder="=== RESEPTI ... | nimi&#10;2 dl kermaa&#10;=== LOPPU"></textarea>
+      <div class="modal-actions" style="margin-top:8px;">
+        <button id="cleanupReadBtn">Lue</button>
+        <button id="cleanupFileBtn" class="secondary">Valitse tiedosto</button>
+        <input id="cleanupFileInput" type="file" accept=".txt,.md,text/plain" hidden>
+        <button id="cleanupClearBtn" class="secondary">Tyhjennä esikatselu</button>
+      </div>
+      <div id="cleanupImportStatus"></div>
+      <div id="cleanupSummary" class="small muted" style="margin-top:10px;"></div>
+      <div class="modal-actions" style="margin-top:8px;">
+        <button id="cleanupAcceptAllBtn" class="ghost">Hyväksy kaikki ilman varoituksia</button>
+      </div>
+      <div id="cleanupPreviewList" class="cleanup-list"></div>
     </div>
   </div>
 

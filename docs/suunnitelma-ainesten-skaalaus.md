@@ -1,6 +1,6 @@
 # Suunnitelma: ainesten siivous ja reseptien skaalaus
 
-Tila: suunnitelma, ei toteutettu. Laadittu 13.12.2026.
+Tila: vaihe 1 toteutettu 13.12.2026 (ei vielä julkaistu). Laadittu 13.12.2026.
 
 ## Tavoite
 
