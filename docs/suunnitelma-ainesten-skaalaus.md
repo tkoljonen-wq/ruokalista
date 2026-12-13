@@ -110,6 +110,67 @@ Ainekset:
 <Ainekset-kentän teksti>
 ```
 
+### Vaihe U – uusi resepti netistä tekoälyllä (koodia, itsenäinen)
+
+Vain uusien reseptien kirjaamiseen. Ei riipu muista vaiheista; käyttää samaa `INGREDIENT_FORMAT_RULES`-vakiota.
+
+- Reseptien hallintaan "Uusi resepti" -napin viereen nappi **Uusi resepti tekoälyllä**. Avaa ikkunan:
+  1. **Prompti**: Jaa (`navigator.share({ text })` → Claude-sovellus) ja Kopioi. Käyttäjä liittää Clauden
+     keskusteluun promptin perään reseptin tekstin (varmempi) tai linkin.
+  2. **Tuonti**: tekstikenttä Clauden vastaukselle + Tuo. Ei tiedostovalintaa.
+- Tuonnin jäsennys: etsitään lohko `=== UUSI RESEPTI` … `=== LOPPU`; ympäröivä teksti ja koodilohkon
+  ``` -merkit ohitetaan. Puuttuva lohko tai nimi → virheilmoitus, ei mitään avata.
+- Samanniminen resepti jo olemassa (`normalizeRecipeName`) → varoitus ennen jatkamista.
+- Tuonti ei tallenna: avaa nykyisen uuden reseptin näkymän (`startCreateRecipe` + `populateRecipeModal`)
+  täytettynä nimellä, aineksilla, valmistuksella ja huomioilla. Käyttäjä tarkistaa, Luo resepti tallentaa
+  nykyisellä luontilogiikalla (tekee myös ruokalajin ilman tageja).
+- Ei tageja, ei lähdelinkkiä.
+
+Palautusmuoto:
+
+```
+=== UUSI RESEPTI
+Nimi: <nimi>
+## Ainekset
+<ainesrivit>
+## Valmistus
+<numeroidut vaiheet>
+## Huomiot
+<valinnainen>
+=== LOPPU
+```
+
+Prompti (rivisäännöt 1–9 kuten isossa promptissa; säännöt 10–11 eivät koske tätä):
+
+```
+Muunna alla antamani resepti ruokaohjelmani tuontimuotoon. Resepti on kopioitu netistä tai annan linkin;
+jos et pysty avaamaan linkkiä, sano se äläkä arvaa sisältöä.
+
+Palauta resepti yhdessä koodilohkossa täsmälleen tässä muodossa:
+=== UUSI RESEPTI
+Nimi: <reseptin nimi suomeksi>
+## Ainekset
+<ainesrivit>
+## Valmistus
+<vaiheet>
+## Huomiot
+<lisätiedot tai tyhjä>
+=== LOPPU
+
+Ohjeet:
+- Kirjoita kaikki suomeksi. Käännä vieraskielinen resepti.
+- Muunna ei-metriset yksiköt metrisiksi (cup → dl, oz → g, lb → g, tbsp → rkl, tsp → tl, °F → °C).
+  Pyöristä järkeviin keittiömääriin.
+- Ainekset: yksi aines per rivi alla olevien rivisääntöjen mukaan. Jokainen valmistuksessa käytetty aines
+  ja sen määrä on Ainekset-listassa, ei pelkästään valmistusohjeessa.
+- Valmistus: numeroidut vaiheet, yksi vaihe per rivi ("1. ...").
+- Huomiot: vain olennaiset lisätiedot (esim. annosmäärä, säilyvyys, vinkit). Ei lähdelinkkiä, ei mainoksia
+  eikä sivuston muuta tekstiä.
+- Jos jouduit tulkitsemaan jotain, kerro se lyhyesti koodilohkon jälkeen.
+
+<rivisäännöt 1–9>
+```
+
 ### Myöhemmin
 
 - Skaalaus ostoslistaan (kerroin per ruokalistan päivä).
