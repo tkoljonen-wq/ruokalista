@@ -451,7 +451,6 @@ function renderCompactWeek() {
 
 function formatRecipeMeta(recipe) {
   const parts = [];
-  if (recipe.source) parts.push(recipe.source);
   if (recipe.active === false) parts.push("passivoitu");
   return parts.join(" • ");
 }
@@ -554,7 +553,6 @@ function populateRecipeModal(recipe) {
   document.getElementById("recipeNotes").textContent = recipe.notes || "Ei huomioita.";
 
   document.getElementById("editRecipeName").value = recipe.name || "";
-  document.getElementById("editRecipeSource").value = recipe.source || "";
   document.getElementById("editRecipeIngredients").value = recipe.ingredients || "";
   document.getElementById("editRecipeInstructions").value = recipe.instructions || "";
   document.getElementById("editRecipeNotes").value = recipe.notes || "";
@@ -810,7 +808,7 @@ async function openRecipeLogFromPlan(recipeId, foodId, eatenAt) {
 
 function startCreateRecipe() {
   state.isCreatingRecipe = true;
-  populateRecipeModal({ recipeId: "", name: "", ingredients: "", instructions: "", notes: "", source: "Lisätty käyttöliittymässä", active: true });
+  populateRecipeModal({ recipeId: "", name: "", ingredients: "", instructions: "", notes: "", active: true });
   document.getElementById("recipeModalTitle").textContent = "Uusi resepti";
   document.getElementById("recipeModalMeta").textContent = "Täytä reseptin tiedot";
   setRecipeModalMode("edit");
@@ -852,7 +850,6 @@ async function createRecipeInFirestore(payload) {
     ingredients: payload.ingredients || "",
     instructions: payload.instructions || "",
     notes: payload.notes || "",
-    source: payload.source || "Lisätty käyttöliittymässä",
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
@@ -882,7 +879,6 @@ async function updateRecipeInFirestore(recipeId, payload) {
     ingredients: payload.ingredients || "",
     instructions: payload.instructions || "",
     notes: payload.notes || "",
-    source: payload.source || "Muokattu käyttöliittymässä",
     active: true,
     updatedAt: serverTimestamp()
   });
@@ -901,7 +897,6 @@ async function restoreRecipeInFirestore(recipeId) {
 async function saveRecipeEdits() {
   const payload = {
     name: (document.getElementById("editRecipeName").value || "").trim(),
-    source: (document.getElementById("editRecipeSource").value || "").trim(),
     ingredients: document.getElementById("editRecipeIngredients").value || "",
     instructions: document.getElementById("editRecipeInstructions").value || "",
     notes: document.getElementById("editRecipeNotes").value || ""

@@ -44,7 +44,7 @@ Files under `public/`:
 A single `state` object in `app.js` holds all runtime data:
 - `state.tags` — array of tag name strings (loaded from Firestore `tags` collection)
 - `state.foods` — array of food objects `{id, name, tags[], recipeId, hasRecipe}`
-- `state.recipes` — array of recipe objects `{recipeId, name, active, ingredients, instructions, notes, source}`
+- `state.recipes` — array of recipe objects `{recipeId, name, active, ingredients, instructions, notes}`
 - `state.planner` — array of day-slot objects for the current plan being built
 - `state.plans` — recently saved plans (last 12)
 - `state.shoppingListItems` — current shopping list rows
@@ -53,7 +53,7 @@ A single `state` object in `app.js` holds all runtime data:
 
 - `tags` — doc id = tag name; `{name, description, active, createdAt}`. Tag names can't contain `/`.
 - `foods` — `{name, active, tags[], recipeId, createdAt, updatedAt}`
-- `recipes` — doc id = `recipeId` (UUID); `{recipeId, name, normalizedName, active, ingredients, instructions, notes, source, createdAt, updatedAt}`
+- `recipes` — doc id = `recipeId` (UUID); `{recipeId, name, normalizedName, active, ingredients, instructions, notes, createdAt, updatedAt}`
 - `recipes/{recipeId}/logs` — cooking-log entries ("Valmistuskerrat"): `{date (YYYY-MM-DD), changes[] (deviations from the base recipe), rating 0–5, comment, authorUid, authorName, active, createdAt, updatedAt}`. Recipe doc keeps a denormalized `logSummary {count, lastDate, lastRating}` for the recipe list, recomputed after each log save/hide.
 - `plans` — `{planName, entries[], createdAt, updatedAt}`; each entry `{sequence, weekday, foodId, foodName, tags[], recipeId, hasRecipe, eaten, eatenAt}`
 
