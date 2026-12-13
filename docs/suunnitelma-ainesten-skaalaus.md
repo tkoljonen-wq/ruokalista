@@ -177,7 +177,7 @@ Ohjeet:
 
 - ~~Skaalaus ostoslistaan (kerroin per ruokalistan päivä).~~ Toteutettu 13.12.2026: kerroin tallentuu myös plans.entries[].scale.
 - Samojen ainesten yhdistäminen ostoslistalla eri päiviltä: päätetty 13.12.2026, ettei tehdä.
-- Muokkausnäkymä varoittaa riveistä, joita jäsennin ei ymmärrä.
+- ~~Muokkausnäkymä varoittaa riveistä, joita jäsennin ei ymmärrä.~~ Toteutettu 13.12.2026.
 
 ## Prompti Claudelle (siivousviennin alkuun)
 

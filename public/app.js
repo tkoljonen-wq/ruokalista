@@ -918,6 +918,22 @@ function applyRecipeViewScale(scale) {
   setScaleFactor(n);
 }
 
+// Muokkausnäkymä: elävä varoitus riveistä, joita ei skaalata. Ei estä tallennusta.
+function renderIngredientFormatWarning() {
+  const el = document.getElementById("ingredientFormatWarning");
+  const lines = unparsedIngredientLines(document.getElementById("editRecipeIngredients").value);
+  if (!lines.length) {
+    el.style.display = "none";
+    el.innerHTML = "";
+    return;
+  }
+  el.style.display = "";
+  el.innerHTML = `
+    <div>⚠ ${lines.length === 1 ? "1 rivi ei ole" : `${lines.length} riviä ei ole`} sovitussa muodossa, eikä ${lines.length === 1 ? "sitä" : "niitä"} skaalata:</div>
+    <ul>${lines.map(l => `<li>${escapeHtml(l)}</li>`).join("")}</ul>
+    <div class="format-warning-hint">Muoto: määrä alkuun, desimaalipilkku, ei murtolukuja eikä luettelomerkkejä (esim. "0,5 tl suolaa"). Siisti tekoälyllä korjaa muodon.</div>`;
+}
+
 // Rivit joita jäsennin ei ymmärrä (tyhjät ja otsikot eivät ole virheitä).
 function unparsedIngredientLines(text) {
   return String(text || "").replace(/\r/g, "").split("\n")
@@ -1112,6 +1128,7 @@ async function importNewRecipe() {
   startCreateRecipe();
   document.getElementById("editRecipeName").value = parsed.name;
   document.getElementById("editRecipeIngredients").value = parsed.ingredients;
+  renderIngredientFormatWarning();
   document.getElementById("editRecipeInstructions").value = parsed.instructions;
   document.getElementById("editRecipeNotes").value = parsed.notes;
   const notes = [];
@@ -1472,6 +1489,7 @@ function populateRecipeModal(recipe) {
 
   document.getElementById("editRecipeName").value = recipe.name || "";
   document.getElementById("editRecipeIngredients").value = recipe.ingredients || "";
+  renderIngredientFormatWarning();
   document.getElementById("editRecipeInstructions").value = recipe.instructions || "";
   document.getElementById("editRecipeNotes").value = recipe.notes || "";
   document.getElementById("logToBaseHint").style.display = "none";
@@ -2457,6 +2475,7 @@ document.getElementById("importAiRecipeBtn").addEventListener("click", importNew
 document.getElementById("aiRecipeModal").addEventListener("click", e => {
   if (e.target.id === "aiRecipeModal") closeAiRecipeModal();
 });
+document.getElementById("editRecipeIngredients").addEventListener("input", renderIngredientFormatWarning);
 document.getElementById("shareSingleCleanupBtn").addEventListener("click", shareSingleCleanup);
 document.getElementById("copySingleCleanupBtn").addEventListener("click", copySingleCleanup);
 document.getElementById("shareCleanupBtn").addEventListener("click", () => shareExport(buildCleanupExport, "cleanupExportStatus"));
