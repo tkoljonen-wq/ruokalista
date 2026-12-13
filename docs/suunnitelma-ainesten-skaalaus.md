@@ -31,6 +31,7 @@ Yksi aines per rivi. Määrä aina rivin alussa.
 | Pakkauskoko suluissa yksikön jälkeen | `1 prk (400 g) tomaattimurskaa`, `1 prk (n. 400 g) …` | kyllä, myös sulkeiden määrä |
 | Kappalekoko à-merkillä | `2 pkt (à 200 g) fetajuustoa` | vain kappalemäärä, à-koko pysyy |
 | Lisätieto pilkun jälkeen (ei numeroita) | `2 sipulia, hienonnettuna` | määrä kyllä |
+| Skaalaamaton loppuosa kauttaviivan jälkeen (lisätty 13.12.) | `375 g vettä / 20–22 °C` | määrä kyllä, `/`:n jälkeinen ei (ei myöskään tarkisteta) |
 | Ei määrää | `suolaa ja pippuria`, `ripaus muskottia` | ei |
 | Ryhmäotsikko | `Kastike:` | ei (ei näy ostoslistassa) |
 

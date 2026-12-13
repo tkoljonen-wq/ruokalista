@@ -728,7 +728,7 @@ const INGREDIENT_FORMAT_RULES = [
   'Välit ajatusviivalla: "2–3 porkkanaa".',
   'Yksikkö vain tästä listasta, lyhenteenä: g, kg, ml, cl, dl, l, mm, tl, rkl, kpl, prk, pkt, ps, rs, tlk,\n   pullo, nippu, oksa, viipale, kynsi. Muunna kirjoitusasut: "ruokalusikka" → rkl, "teelusikka" → tl,\n   "gramma" → g, "purkki" → prk, "paketti" → pkt, "pussi" → ps, "rasia" → rs, "tölkki" → tlk.\n   Kappaleina laskettavat ilman yksikköä: "2 sipulia".',
   'Pakkauskoko sulkeisiin heti yksikön jälkeen: "1 prk (400 g) tomaattimurskaa". Kappalekoko à-merkillä:\n   "2 pkt (à 200 g) fetajuustoa".',
-  'Lisätiedot pilkun jälkeen ilman numeroita: "2 sipulia, hienonnettuna".',
+  'Lisätiedot pilkun jälkeen ilman numeroita: "2 sipulia, hienonnettuna". Lisätieto, jossa on numeroita, joita ei\n   kerrota (lämpötila, esimerkkituote), kauttaviivan jälkeen: "375 g vettä / 20–22 °C".',
   'Jos määrää ei ole, älä keksi sitä: "suolaa", "pippuria maun mukaan", "ripaus muskottia".',
   'Ryhmäotsikot omalle rivilleen kaksoispisteeseen päättyen ("Kastike:"), tyhjä rivi ennen otsikkoa.',
   "Ei luettelomerkkejä, numerointia eikä puolipisteitä.",
@@ -769,19 +769,37 @@ function splitIngredientNote(text) {
 }
 
 // Jäsentää yhden ainesrivin. parsed=false: rivi ei ole sovitussa muodossa (ei skaalata, merkitään ⚠).
+// Kauttaviiva erottaa loppuosan, jota ei skaalata eikä tarkisteta ("375 g vettä / 20–22 °C").
+// Murtoluvun viiva (luku/luku, esim. 1/2) ei ole erotin.
+function splitUnscaledTail(text) {
+  for (let i = text.indexOf("/"); i >= 0; i = text.indexOf("/", i + 1)) {
+    const before = text.slice(0, i).trimEnd();
+    const after = text.slice(i + 1).trimStart();
+    if (/\d$/.test(before) && /^\d/.test(after)) continue;
+    return { main: before, tail: text.slice(i) };
+  }
+  return { main: text, tail: "" };
+}
+
 function parseIngredientLine(line) {
   const raw = String(line ?? "").replace(/\r/g, "");
-  const text = raw.trim();
+  const trimmed = raw.trim();
   const result = {
-    raw, qty: null, qtyMax: null, unit: null, unitText: "", packQty: null, packUnit: null, packEach: false, packApprox: false,
+    raw, main: "", tail: "", qty: null, qtyMax: null, unit: null, unitText: "", packQty: null, packUnit: null, packEach: false, packApprox: false,
     name: "", note: "", heading: false, empty: false, parsed: true
   };
-  if (!text) return { ...result, empty: true };
-  if (/^[•*–-]\s/.test(text) || /^\d+[.)]\s/.test(text) || /[;½¼¾⅓⅔⅛]/.test(text) || /\d\s*\/\s*\d/.test(text)) {
-    return { ...result, name: text, parsed: false };
+  if (!trimmed) return { ...result, empty: true };
+  if (/^[•*–-]\s/.test(trimmed) || /^\d+[.)]\s/.test(trimmed) || trimmed.includes(";")) {
+    return { ...result, name: trimmed, parsed: false };
   }
-  if (text.endsWith(":") && !/^\d/.test(text)) {
-    return { ...result, name: text.slice(0, -1).trim(), heading: true };
+  if (trimmed.endsWith(":") && !/^\d/.test(trimmed)) {
+    return { ...result, name: trimmed.slice(0, -1).trim(), heading: true };
+  }
+  const { main: text, tail } = splitUnscaledTail(trimmed);
+  result.main = text;
+  result.tail = tail;
+  if (!text || /[½¼¾⅓⅔⅛]/.test(text) || /\d\s*\/\s*\d/.test(text)) {
+    return { ...result, name: trimmed, parsed: false };
   }
   const m = text.match(ING_QTY_RE);
   if (!m) {
@@ -839,7 +857,7 @@ function scaleIngredientLine(line, factor) {
       unscaled: true
     };
   }
-  const m = p.raw.trim().match(ING_QTY_RE);
+  const m = p.main.match(ING_QTY_RE);
   const lo = roundScaledQty(p.qty * factor, p.unit);
   const hi = p.qtyMax != null ? roundScaledQty(p.qtyMax * factor, p.unit) : null;
   const qty = hi != null && hi !== lo ? `${formatScaledQty(lo)}–${formatScaledQty(hi)}` : formatScaledQty(lo);
@@ -850,7 +868,12 @@ function scaleIngredientLine(line, factor) {
     rest = rest.replace(new RegExp(`\\((\\s*(?:à|á|a|n\\.|noin)?\\s*)(${ING_NUM})`, "i"),
       (_all, pre) => `(${pre}${formatScaledQty(roundScaledQty(p.packQty * factor, packUnit))}`);
   }
-  return { html: `<strong>${escapeHtml(qty)}</strong>${rest ? " " + escapeHtml(rest) : ""}`, text: `${qty}${rest ? " " + rest : ""}`, unscaled: false };
+  const tail = p.tail ? " " + p.tail : "";
+  return {
+    html: `<strong>${escapeHtml(qty)}</strong>${rest ? " " + escapeHtml(rest) : ""}${escapeHtml(tail)}`,
+    text: `${qty}${rest ? " " + rest : ""}${tail}`,
+    unscaled: false
+  };
 }
 
 // Koko aineslista tekstinä kertoimella (ostoslista). ⚠-rivit saavat perään "(×2)", jotta kertominen muistetaan.
@@ -931,7 +954,7 @@ function renderIngredientFormatWarning() {
   el.innerHTML = `
     <div>⚠ ${lines.length === 1 ? "1 rivi ei ole" : `${lines.length} riviä ei ole`} sovitussa muodossa, eikä ${lines.length === 1 ? "sitä" : "niitä"} skaalata:</div>
     <ul>${lines.map(l => `<li>${escapeHtml(l)}</li>`).join("")}</ul>
-    <div class="format-warning-hint">Muoto: määrä alkuun, desimaalipilkku, ei murtolukuja eikä luettelomerkkejä (esim. "0,5 tl suolaa"). Siisti tekoälyllä korjaa muodon.</div>`;
+    <div class="format-warning-hint">Muoto: määrä alkuun, desimaalipilkku, ei murtolukuja eikä luettelomerkkejä (esim. "0,5 tl suolaa"). Kauttaviivan jälkeistä tekstiä ei skaalata eikä tarkisteta ("375 g vettä / 20–22 °C"). Siisti tekoälyllä korjaa muodon.</div>`;
 }
 
 // Rivit joita jäsennin ei ymmärrä (tyhjät ja otsikot eivät ole virheitä).
