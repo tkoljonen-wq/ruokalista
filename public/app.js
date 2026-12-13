@@ -865,6 +865,66 @@ function normalizeIngredientsBlock(text) {
   return String(text || "").replace(/\r/g, "").split("\n").map(l => l.replace(/\s+$/, "")).join("\n").trim();
 }
 
+// ---- Vaihe S: yksittäisen reseptin ainesten siistiminen muokkausnäkymästä ----
+
+function singleCleanupPrompt(name, ingredients) {
+  return [
+    "Muotoile alla olevan reseptin ainesosalista yhtenäiseen rivimuotoon, jotta ruokaohjelmani voi kertoa",
+    "määrät kertoimella. Palauta pelkät ainesrivit yhdessä koodilohkossa ilman muuta tekstiä lohkon sisällä,",
+    "jotta voin kopioida ne suoraan ohjelmaan. Jos jouduit tulkitsemaan tai jätit rivin ennalleen, kerro se",
+    "lyhyesti koodilohkon jälkeen. Teksti voi olla myös sotkuisesti netistä kopioitu – poimi siitä ainekset ja",
+    "jätä muu teksti (mainokset, valmistusvaiheet) pois; tältä osin sääntö 10 rivien poistamisesta ei koske tätä.",
+    "",
+    ingredientRulesText(),
+    "",
+    `Resepti: ${String(name || "").trim() || "(nimetön)"}`,
+    "Ainekset:",
+    normalizeIngredientsBlock(ingredients)
+  ].join("\n");
+}
+
+function buildSingleCleanupText() {
+  const ingredients = document.getElementById("editRecipeIngredients").value || "";
+  if (!ingredients.trim()) {
+    setStatus("singleCleanupStatus", "Ainekset-kenttä on tyhjä – kirjoita tai liitä ensin ainekset.", false);
+    return null;
+  }
+  return singleCleanupPrompt(document.getElementById("editRecipeName").value, ingredients);
+}
+
+const SINGLE_CLEANUP_DONE = "Liitä Clauden palauttamat rivit Ainekset-kenttään ja tallenna.";
+
+async function copySingleCleanup() {
+  const text = buildSingleCleanupText();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus("singleCleanupStatus", `Kopioitu leikepöydälle. ${SINGLE_CLEANUP_DONE}`);
+  } catch (err) {
+    console.error(err);
+    setStatus("singleCleanupStatus", "Kopiointi epäonnistui – paina Kopioi uudelleen.", false);
+  }
+}
+
+async function shareSingleCleanup() {
+  const text = buildSingleCleanupText();
+  if (!text) return;
+  if (!navigator.share) {
+    await copySingleCleanup();
+    return;
+  }
+  try {
+    await navigator.share({ text });
+    setStatus("singleCleanupStatus", SINGLE_CLEANUP_DONE);
+  } catch (err) {
+    if (err.name === "AbortError") setStatus("singleCleanupStatus", "");
+    else {
+      console.error(err);
+      await copySingleCleanup();
+    }
+  }
+}
+
 // ---- Siivousvienti: kaikki listan reseptit, vain tunniste, nimi ja Ainekset ----
 
 function cleanupExportPrompt(count) {
@@ -1186,6 +1246,7 @@ function setRecipeModalMode(mode) {
   document.getElementById("shareRecipeBtn").style.display = canExport ? "" : "none";
   document.getElementById("copyRecipeBtn").style.display = canExport ? "" : "none";
   setStatus("recipeExportModalStatus", "");
+  setStatus("singleCleanupStatus", "");
   document.getElementById("archiveRecipeBtn").style.display = (state.currentRecipe && !state.isCreatingRecipe && state.currentRecipe.active !== false) ? "" : "none";
   document.getElementById("restoreRecipeBtn").style.display = (state.currentRecipe && !state.isCreatingRecipe && state.currentRecipe.active === false) ? "" : "none";
   document.getElementById("saveRecipeBtn").textContent = state.isCreatingRecipe ? "Luo resepti" : "Tallenna muutokset";
@@ -2179,6 +2240,8 @@ document.getElementById("scaleCustom").addEventListener("input", e => {
   e.target.classList.toggle("invalid", factor === null);
   if (factor !== null) setScaleFactor(factor);
 });
+document.getElementById("shareSingleCleanupBtn").addEventListener("click", shareSingleCleanup);
+document.getElementById("copySingleCleanupBtn").addEventListener("click", copySingleCleanup);
 document.getElementById("shareCleanupBtn").addEventListener("click", () => shareExport(buildCleanupExport, "cleanupExportStatus"));
 document.getElementById("copyCleanupBtn").addEventListener("click", () => copyExport(buildCleanupExport, "cleanupExportStatus"));
 document.getElementById("openCleanupImportBtn").addEventListener("click", openCleanupImport);

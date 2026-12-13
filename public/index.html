@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13e</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13f</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -297,8 +297,15 @@
         <div id="logToBaseHint" class="log-base-hint" style="display:none;"></div>
         <label for="editRecipeName">Nimi</label>
         <input id="editRecipeName" type="text">
-        <label for="editRecipeIngredients">Ainekset</label>
+        <div class="label-row">
+          <label for="editRecipeIngredients">Ainekset</label>
+          <div class="label-row-actions">
+            <button type="button" id="shareSingleCleanupBtn" class="ghost">Siisti tekoälyllä</button>
+            <button type="button" id="copySingleCleanupBtn" class="secondary">Kopioi</button>
+          </div>
+        </div>
         <textarea id="editRecipeIngredients"></textarea>
+        <div id="singleCleanupStatus"></div>
         <label for="editRecipeInstructions">Valmistus</label>
         <textarea id="editRecipeInstructions"></textarea>
         <label for="editRecipeNotes">Huomiot</label>

@@ -415,6 +415,24 @@
       overflow:auto;
       padding:8px 10px;
     }
+    .label-row{
+      display:flex;
+      flex-wrap:wrap;
+      align-items:flex-end;
+      justify-content:space-between;
+      gap:8px;
+      margin:12px 0 6px;
+    }
+    .label-row label{ margin:0; }
+    .label-row-actions{
+      display:flex;
+      gap:6px;
+    }
+    .label-row-actions button{
+      width:auto;
+      padding:6px 10px;
+      font-size:14px;
+    }
     .scale-header{
       display:flex;
       flex-wrap:wrap;
