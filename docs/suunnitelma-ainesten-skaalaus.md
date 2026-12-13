@@ -28,7 +28,8 @@ Yksi aines per rivi. Määrä aina rivin alussa.
 | Desimaali | `0,5 tl suolaa` | kyllä |
 | Väli | `2–3 porkkanaa` | kyllä, molemmat päät |
 | Kappalemäärä ilman yksikköä | `2 sipulia` | kyllä |
-| Pakkauskoko suluissa yksikön jälkeen | `1 prk (400 g) tomaattimurskaa` | kyllä, myös sulkeiden määrä |
+| Pakkauskoko suluissa yksikön jälkeen | `1 prk (400 g) tomaattimurskaa`, `1 prk (n. 400 g) …` | kyllä, myös sulkeiden määrä |
+| Kappalekoko à-merkillä | `2 pkt (à 200 g) fetajuustoa` | vain kappalemäärä, à-koko pysyy |
 | Lisätieto pilkun jälkeen (ei numeroita) | `2 sipulia, hienonnettuna` | määrä kyllä |
 | Ei määrää | `suolaa ja pippuria`, `ripaus muskottia` | ei |
 | Ryhmäotsikko | `Kastike:` | ei (ei näy ostoslistassa) |

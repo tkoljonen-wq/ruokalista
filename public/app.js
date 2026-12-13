@@ -689,7 +689,7 @@ const INGREDIENT_FORMAT_RULES = [
   "Määrä on kokonaisluku tai desimaaliluku desimaalipilkulla. Murtoluvut desimaaleiksi: ½ ja 1/2 → 0,5,\n   1 1/2 → 1,5, ¼ → 0,25.",
   'Välit ajatusviivalla: "2–3 porkkanaa".',
   'Yksikkö vain tästä listasta, lyhenteenä: g, kg, ml, cl, dl, l, mm, tl, rkl, kpl, prk, pkt, ps, rs, tlk,\n   pullo, nippu, oksa, viipale, kynsi. Muunna kirjoitusasut: "ruokalusikka" → rkl, "teelusikka" → tl,\n   "gramma" → g, "purkki" → prk, "paketti" → pkt, "pussi" → ps, "rasia" → rs, "tölkki" → tlk.\n   Kappaleina laskettavat ilman yksikköä: "2 sipulia".',
-  'Pakkauskoko sulkeisiin heti yksikön jälkeen: "1 prk (400 g) tomaattimurskaa".',
+  'Pakkauskoko sulkeisiin heti yksikön jälkeen: "1 prk (400 g) tomaattimurskaa". Kappalekoko à-merkillä:\n   "2 pkt (à 200 g) fetajuustoa".',
   'Lisätiedot pilkun jälkeen ilman numeroita: "2 sipulia, hienonnettuna".',
   'Jos määrää ei ole, älä keksi sitä: "suolaa", "pippuria maun mukaan", "ripaus muskottia".',
   'Ryhmäotsikot omalle rivilleen kaksoispisteeseen päättyen ("Kastike:"), tyhjä rivi ennen otsikkoa.',
@@ -711,7 +711,8 @@ const INGREDIENT_UNITS = {
 };
 const ING_NUM = "\\d+(?:[.,]\\d+)?";
 const ING_QTY_RE = new RegExp(`^(${ING_NUM})(?:\\s*[–-]\\s*(${ING_NUM}))?(?=[\\s(]|$)\\s*(.*)$`);
-const ING_PACK_RE = new RegExp(`^\\((${ING_NUM})\\s*([^\\d\\s()]+)\\)\\s*(.*)$`);
+// Pakkauskoko: "(400 g)", "(n. 400 g)", "(à 200 g)". à = koko per kappale → skaalauksessa ei kerrota.
+const ING_PACK_RE = new RegExp(`^\\(\\s*(à|á|a|n\\.|noin)?\\s*(${ING_NUM})\\s*([^\\d\\s()]+)\\)\\s*(.*)$`, "i");
 
 function ingredientNumber(value) {
   return Number(String(value).replace(",", "."));
@@ -734,7 +735,7 @@ function parseIngredientLine(line) {
   const raw = String(line ?? "").replace(/\r/g, "");
   const text = raw.trim();
   const result = {
-    raw, qty: null, qtyMax: null, unit: null, unitText: "", packQty: null, packUnit: null,
+    raw, qty: null, qtyMax: null, unit: null, unitText: "", packQty: null, packUnit: null, packEach: false, packApprox: false,
     name: "", note: "", heading: false, empty: false, parsed: true
   };
   if (!text) return { ...result, empty: true };
@@ -762,9 +763,12 @@ function parseIngredientLine(line) {
   }
   const pack = rest.match(ING_PACK_RE);
   if (pack) {
-    result.packQty = ingredientNumber(pack[1]);
-    result.packUnit = pack[2];
-    rest = pack[3];
+    const prefix = (pack[1] || "").toLowerCase();
+    result.packEach = ["à", "á", "a"].includes(prefix);
+    result.packApprox = prefix === "n." || prefix === "noin";
+    result.packQty = ingredientNumber(pack[2]);
+    result.packUnit = pack[3];
+    rest = pack[4];
   }
   Object.assign(result, splitIngredientNote(rest));
   if (!result.name || hasStrayDigits(rest)) result.parsed = false;
