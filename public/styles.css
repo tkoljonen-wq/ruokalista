@@ -415,6 +415,47 @@
       overflow:auto;
       padding:8px 10px;
     }
+    .scale-header{
+      display:flex;
+      flex-wrap:wrap;
+      align-items:center;
+      justify-content:space-between;
+      gap:8px;
+      margin-bottom:8px;
+    }
+    .scale-header h3{ margin:0; }
+    .scale-controls{
+      display:flex;
+      align-items:center;
+      gap:6px;
+    }
+    .scale-btn{
+      width:auto;
+      padding:6px 10px;
+      font-size:14px;
+      background:#e5e7eb;
+      color:var(--text);
+    }
+    .scale-btn.active{
+      background:var(--accent);
+      color:#fff;
+    }
+    #scaleCustom{
+      width:72px;
+      padding:6px 8px;
+      font-size:16px;
+    }
+    #scaleCustom.invalid{ border-color:#b91c1c; }
+    .scale-note{
+      margin-bottom:8px;
+      padding:8px 10px;
+      border-radius:10px;
+      background:var(--accent-soft);
+      color:#312e81;
+      font-size:13px;
+    }
+    .recipe-block.scaled{ border-color:#c7d2fe; }
+    .ingredient-unscaled{ color:var(--muted); }
     .ingredient-unparsed{
       background:#fef3c7;
       color:#92400e;

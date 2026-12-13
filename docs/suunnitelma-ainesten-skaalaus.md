@@ -1,6 +1,6 @@
 # Suunnitelma: ainesten siivous ja reseptien skaalaus
 
-Tila: vaihe 1 toteutettu 13.12.2026 (ei vielä julkaistu). Laadittu 13.12.2026.
+Tila: vaiheet 1–3 toteutettu 13.12.2026. Laadittu 13.12.2026.
 
 ## Tavoite
 
@@ -41,7 +41,8 @@ Ei murtolukuja (½, 1/2 → 0,5), ei luettelomerkkejä, ei puolipisteitä (ostos
 
 - Kappalemäärät (kpl tai ei yksikköä, myös kynsi, viipale, prk, pkt, ps, rs, tlk, pullo, nippu, oksa):
   ylöspäin kokonaiseen (½ × 1 muna → 1 muna).
-- g, ml: kokonaislukuun.
+- g, ml: kokonaislukuun, jos vähintään 10 (alle 10: kuten muut, esim. 2,3 g hiivaa).
+- Pakkauskoko suluissa kerrotaan tarkalla kertoimella (1 prk (400 g) × 1,5 → 2 prk (600 g)); à-kokoa ei kerrota.
 - Muut: alle 1 kaksi desimaalia (0,25 tl), muuten yksi desimaali (1,5 dl). Turhat nollat pois (2,0 → 2).
 
 ## Vaiheet

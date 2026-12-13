@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13d</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13e</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -247,7 +247,17 @@
       <div id="recipeExportModalStatus"></div>
 
       <div id="recipeViewMode">
-        <h3>Ainekset</h3>
+        <div class="scale-header">
+          <h3>Ainekset</h3>
+          <div id="scaleControls" class="scale-controls">
+            <button type="button" class="scale-btn" data-scale="0.5">½×</button>
+            <button type="button" class="scale-btn active" data-scale="1">1×</button>
+            <button type="button" class="scale-btn" data-scale="2">2×</button>
+            <button type="button" class="scale-btn" data-scale="3">3×</button>
+            <input id="scaleCustom" type="text" inputmode="decimal" autocomplete="off" placeholder="oma ×" aria-label="Oma kerroin">
+          </div>
+        </div>
+        <div id="scaleNote" class="scale-note" style="display:none;"></div>
         <div id="recipeIngredients" class="recipe-block"></div>
         <div style="height:12px"></div>
         <h3>Valmistus</h3>

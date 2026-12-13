@@ -41,6 +41,7 @@ const state = {
   logRating: 0,
   logLoadToken: null,
   logLoadPromise: null,
+  scaleFactor: 1,
   cleanupItems: [],
   cleanupBusy: false
 };
@@ -775,6 +776,77 @@ function parseIngredientLine(line) {
   return result;
 }
 
+// ---- Skaalaus (vain näkymä, tallennettu resepti ei muutu) ----
+
+// Kappaleina laskettavat pyöristetään ylöspäin kokonaiseen (½ × 1 muna → 1 muna).
+const COUNT_UNITS = new Set([null, "kpl", "kynsi", "viipale", "prk", "pkt", "ps", "rs", "tlk", "pullo", "nippu", "oksa"]);
+
+function roundScaledQty(value, unit) {
+  if (COUNT_UNITS.has(unit)) return Math.max(1, Math.ceil(value - 1e-9));
+  if ((unit === "g" || unit === "ml") && value >= 10) return Math.round(value);
+  return value < 1 ? Math.round(value * 100) / 100 : Math.round(value * 10) / 10;
+}
+
+function formatScaledQty(value) {
+  return String(value).replace(".", ",");
+}
+
+function scaleIngredientLine(line, factor) {
+  const p = parseIngredientLine(line);
+  if (p.empty) return { html: "", unscaled: false };
+  if (p.heading || (p.parsed && p.qty == null)) return { html: escapeHtml(p.raw), unscaled: false };
+  if (!p.parsed) return { html: `<span class="ingredient-unscaled">⚠ ${escapeHtml(p.raw.trim())}</span>`, unscaled: true };
+  const m = p.raw.trim().match(ING_QTY_RE);
+  const lo = roundScaledQty(p.qty * factor, p.unit);
+  const hi = p.qtyMax != null ? roundScaledQty(p.qtyMax * factor, p.unit) : null;
+  const qty = hi != null && hi !== lo ? `${formatScaledQty(lo)}–${formatScaledQty(hi)}` : formatScaledQty(lo);
+  let rest = m[3] || "";
+  if (p.packQty != null && !p.packEach) {
+    const packUnit = INGREDIENT_UNITS[String(p.packUnit).toLowerCase()] || "muu";
+    // Jäsennetyllä rivillä ensimmäinen "(luku" on pakkauskoko (muita numeroita ei ole, paitsi %)
+    rest = rest.replace(new RegExp(`\\((\\s*(?:à|á|a|n\\.|noin)?\\s*)(${ING_NUM})`, "i"),
+      (_all, pre) => `(${pre}${formatScaledQty(roundScaledQty(p.packQty * factor, packUnit))}`);
+  }
+  return { html: `<strong>${escapeHtml(qty)}</strong>${rest ? " " + escapeHtml(rest) : ""}`, unscaled: false };
+}
+
+// Kerroin tekstistä: "1,5", "0.5", "2x", "×3". Kelpaa 0,1–20.
+function parseScaleFactor(value) {
+  const clean = String(value || "").trim().replace(/^[x×*]\s*|\s*[x×*]$/gi, "").replace(",", ".");
+  if (!/^\d+(?:\.\d+)?$/.test(clean)) return null;
+  const n = Number(clean);
+  return n >= 0.1 && n <= 20 ? n : null;
+}
+
+function renderRecipeIngredients() {
+  const el = document.getElementById("recipeIngredients");
+  const note = document.getElementById("scaleNote");
+  const controls = document.getElementById("scaleControls");
+  const text = String(state.currentRecipe?.ingredients || "").replace(/\r/g, "");
+  const factor = state.scaleFactor;
+  controls.style.display = text.trim() ? "" : "none";
+  controls.querySelectorAll("[data-scale]").forEach(btn =>
+    btn.classList.toggle("active", Number(btn.dataset.scale) === factor && !document.getElementById("scaleCustom").value.trim()));
+  el.classList.toggle("scaled", factor !== 1);
+  if (!text.trim() || factor === 1) {
+    el.textContent = text.trim() ? text : "Ei aineksia.";
+    note.style.display = "none";
+    return;
+  }
+  const lines = text.split("\n").map(line => scaleIngredientLine(line, factor));
+  el.innerHTML = lines.map(l => l.html).join("\n");
+  const unscaled = lines.filter(l => l.unscaled).length;
+  note.style.display = "";
+  note.textContent = `Määrät kerrottu ×${formatScaledQty(factor)} (vain näkymä, resepti ei muutu). `
+    + (unscaled ? `⚠-rivejä (${unscaled}) ei skaalattu. ` : "")
+    + "Valmistusohjeen määriä, aikoja ja lämpötiloja ei ole skaalattu.";
+}
+
+function setScaleFactor(factor) {
+  state.scaleFactor = factor;
+  renderRecipeIngredients();
+}
+
 // Rivit joita jäsennin ei ymmärrä (tyhjät ja otsikot eivät ole virheitä).
 function unparsedIngredientLines(text) {
   return String(text || "").replace(/\r/g, "").split("\n")
@@ -1123,7 +1195,10 @@ function populateRecipeModal(recipe) {
   state.currentRecipe = recipe;
   document.getElementById("recipeModalTitle").textContent = recipe.name || "Resepti";
   document.getElementById("recipeModalMeta").textContent = formatRecipeMeta(recipe);
-  document.getElementById("recipeIngredients").textContent = recipe.ingredients || "Ei aineksia.";
+  state.scaleFactor = 1;
+  document.getElementById("scaleCustom").value = "";
+  document.getElementById("scaleCustom").classList.remove("invalid");
+  renderRecipeIngredients();
   document.getElementById("recipeInstructions").textContent = recipe.instructions || "Ei valmistusohjetta.";
   document.getElementById("recipeNotes").textContent = recipe.notes || "Ei huomioita.";
 
@@ -2093,6 +2168,17 @@ document.getElementById("shareRecipeBtn").addEventListener("click", () => shareE
 document.getElementById("copyRecipeBtn").addEventListener("click", () => copyExport(buildCurrentRecipeExport, "recipeExportModalStatus"));
 document.getElementById("shareRecipesBtn").addEventListener("click", () => shareExport(buildListExport, "recipeExportStatus"));
 document.getElementById("copyRecipesBtn").addEventListener("click", () => copyExport(buildListExport, "recipeExportStatus"));
+document.querySelectorAll("#scaleControls [data-scale]").forEach(btn => btn.addEventListener("click", () => {
+  document.getElementById("scaleCustom").value = "";
+  document.getElementById("scaleCustom").classList.remove("invalid");
+  setScaleFactor(Number(btn.dataset.scale));
+}));
+document.getElementById("scaleCustom").addEventListener("input", e => {
+  const value = e.target.value.trim();
+  const factor = value ? parseScaleFactor(value) : 1;
+  e.target.classList.toggle("invalid", factor === null);
+  if (factor !== null) setScaleFactor(factor);
+});
 document.getElementById("shareCleanupBtn").addEventListener("click", () => shareExport(buildCleanupExport, "cleanupExportStatus"));
 document.getElementById("copyCleanupBtn").addEventListener("click", () => copyExport(buildCleanupExport, "cleanupExportStatus"));
 document.getElementById("openCleanupImportBtn").addEventListener("click", openCleanupImport);
