@@ -1,6 +1,6 @@
 # Suunnitelma: ainesten siivous ja reseptien skaalaus
 
-Tila: vaiheet 1–3 ja S toteutettu 13.12.2026. Laadittu 13.12.2026.
+Tila: vaiheet 1–3, S ja U toteutettu 13.12.2026. Laadittu 13.12.2026.
 
 ## Tavoite
 

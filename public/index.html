@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13f</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13g</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -105,6 +105,7 @@
               <input id="recipeSearchInput" type="text" placeholder="Kirjoita reseptin nimi">
             </div>
             <div><label>&nbsp;</label><button id="createRecipeBtn">Uusi resepti</button></div>
+            <div><label>&nbsp;</label><button id="createAiRecipeBtn" class="ghost">Uusi resepti tekoälyllä</button></div>
             <div><label>&nbsp;</label><button id="toggleInactiveRecipesBtn" class="secondary">Näytä passivoidut</button></div>
             <div><label>&nbsp;</label><button id="refreshRecipesBtn" class="secondary">Päivitä reseptilista</button></div>
           </div>
@@ -315,6 +316,30 @@
           <button id="saveRecipeBtn">Tallenna muutokset</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="aiRecipeModal" class="modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2>Uusi resepti tekoälyllä</h2>
+          <div class="tagline">Resepti netistä Clauden avulla sovelluksen muotoon. Mitään ei tallenneta ennen Luo resepti -nappia.</div>
+        </div>
+        <button id="closeAiRecipeBtn" class="secondary">Sulje</button>
+      </div>
+      <h3>1. Prompti Claudelle</h3>
+      <div class="small muted">Jaa tai kopioi prompti Claudeen ja liitä sen perään reseptin teksti (varmempi) tai linkki.</div>
+      <div class="modal-actions" style="margin-top:8px;">
+        <button id="shareAiPromptBtn" class="ghost">Jaa</button>
+        <button id="copyAiPromptBtn" class="secondary">Kopioi</button>
+      </div>
+      <h3 style="margin-top:12px;">2. Clauden vastaus</h3>
+      <textarea id="aiRecipeImportText" placeholder="=== UUSI RESEPTI&#10;Nimi: ...&#10;## Ainekset&#10;...&#10;=== LOPPU"></textarea>
+      <div class="modal-actions" style="margin-top:8px;">
+        <button id="importAiRecipeBtn">Tuo</button>
+      </div>
+      <div id="aiRecipeStatus"></div>
     </div>
   </div>
 

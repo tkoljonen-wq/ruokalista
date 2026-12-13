@@ -925,6 +925,142 @@ async function shareSingleCleanup() {
   }
 }
 
+// ---- Vaihe U: uusi resepti netistä tekoälyllä (prompti → Claude → tuonti avaa uuden reseptin näkymän) ----
+
+function newRecipePrompt() {
+  return [
+    "Muunna alla antamani resepti ruokaohjelmani tuontimuotoon. Resepti on kopioitu netistä tai annan linkin;",
+    "jos et pysty avaamaan linkkiä, sano se äläkä arvaa sisältöä.",
+    "",
+    "Palauta resepti yhdessä koodilohkossa täsmälleen tässä muodossa:",
+    "=== UUSI RESEPTI",
+    "Nimi: <reseptin nimi suomeksi>",
+    "## Ainekset",
+    "<ainesrivit>",
+    "## Valmistus",
+    "<vaiheet>",
+    "## Huomiot",
+    "<lisätiedot tai tyhjä>",
+    "=== LOPPU",
+    "",
+    "Ohjeet:",
+    "- Kirjoita kaikki suomeksi. Käännä vieraskielinen resepti.",
+    "- Muunna ei-metriset yksiköt metrisiksi (cup → dl, oz → g, lb → g, tbsp → rkl, tsp → tl, °F → °C).",
+    "  Pyöristä järkeviin keittiömääriin.",
+    "- Ainekset: yksi aines per rivi alla olevien rivisääntöjen mukaan. Jokainen valmistuksessa käytetty aines",
+    "  ja sen määrä on Ainekset-listassa, ei pelkästään valmistusohjeessa.",
+    '- Valmistus: numeroidut vaiheet, yksi vaihe per rivi ("1. ...").',
+    "- Huomiot: vain olennaiset lisätiedot (esim. annosmäärä, säilyvyys, vinkit). Ei lähdelinkkiä, ei mainoksia",
+    "  eikä sivuston muuta tekstiä.",
+    "- Jos jouduit tulkitsemaan jotain, kerro se lyhyesti koodilohkon jälkeen.",
+    "",
+    ingredientRulesText(9),
+    "",
+    "Resepti:"
+  ].join("\n") + "\n";
+}
+
+// Palauttaa {name, ingredients, instructions, notes} tai {error}.
+function parseNewRecipeImport(text) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const start = lines.findIndex(l => /^===\s*UUSI RESEPTI\s*$/i.test(l.trim()));
+  if (start < 0) return { error: "Tekstistä ei löytynyt riviä === UUSI RESEPTI. Liitä Clauden vastaus kokonaan." };
+  const sections = { ingredients: [], instructions: [], notes: [] };
+  const headings = { ainekset: "ingredients", valmistus: "instructions", huomiot: "notes" };
+  let name = "";
+  let current = null;
+  let ended = false;
+  for (const line of lines.slice(start + 1)) {
+    const t = line.trim();
+    if (t.startsWith("```")) continue;
+    if (/^===\s*LOPPU\s*$/i.test(t)) { ended = true; break; }
+    const nameMatch = !current && t.match(/^Nimi\s*:\s*(.*)$/i);
+    if (nameMatch) { name = nameMatch[1].trim(); continue; }
+    const heading = t.match(/^##\s*(Ainekset|Valmistus|Huomiot)\s*$/i);
+    if (heading) { current = headings[heading[1].toLowerCase()]; continue; }
+    if (current) sections[current].push(line.replace(/\s+$/, ""));
+  }
+  if (!name) return { error: "Tuonnista puuttuu rivi \"Nimi: ...\"." };
+  const block = arr => arr.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return {
+    name,
+    ingredients: block(sections.ingredients),
+    instructions: block(sections.instructions),
+    notes: block(sections.notes),
+    ended
+  };
+}
+
+async function copyNewRecipePrompt() {
+  try {
+    await navigator.clipboard.writeText(newRecipePrompt());
+    setStatus("aiRecipeStatus", "Prompti kopioitu. Liitä se Clauden keskusteluun ja sen perään reseptin teksti tai linkki.");
+  } catch (err) {
+    console.error(err);
+    setStatus("aiRecipeStatus", "Kopiointi epäonnistui – paina Kopioi uudelleen.", false);
+  }
+}
+
+async function shareNewRecipePrompt() {
+  if (!navigator.share) {
+    await copyNewRecipePrompt();
+    return;
+  }
+  try {
+    await navigator.share({ text: newRecipePrompt() });
+    setStatus("aiRecipeStatus", "Liitä Clauden keskusteluun promptin perään reseptin teksti (varmempi) tai linkki.");
+  } catch (err) {
+    if (err.name === "AbortError") setStatus("aiRecipeStatus", "");
+    else {
+      console.error(err);
+      await copyNewRecipePrompt();
+    }
+  }
+}
+
+async function importNewRecipe() {
+  const parsed = parseNewRecipeImport(document.getElementById("aiRecipeImportText").value);
+  if (parsed.error) {
+    setStatus("aiRecipeStatus", parsed.error, false);
+    return;
+  }
+  try {
+    const all = await loadRecipesFromFirestore(true);
+    const existing = all.find(r => normalizeRecipeName(r.name) === normalizeRecipeName(parsed.name));
+    if (existing && !window.confirm(`Resepti "${existing.name}" on jo olemassa${existing.active === false ? " (passivoitu)" : ""}. Avataanko silti uusi resepti samalla nimellä?`)) {
+      return;
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus("aiRecipeStatus", err.message || "Reseptien tarkistus epäonnistui", false);
+    return;
+  }
+  closeAiRecipeModal();
+  document.getElementById("aiRecipeImportText").value = "";
+  setStatus("aiRecipeStatus", "");
+  startCreateRecipe();
+  document.getElementById("editRecipeName").value = parsed.name;
+  document.getElementById("editRecipeIngredients").value = parsed.ingredients;
+  document.getElementById("editRecipeInstructions").value = parsed.instructions;
+  document.getElementById("editRecipeNotes").value = parsed.notes;
+  const notes = [];
+  if (!parsed.ended) notes.push("Loppumerkki (=== LOPPU) puuttui – tarkista, ettei vastaus katkennut.");
+  const unparsed = unparsedIngredientLines(parsed.ingredients).length;
+  if (unparsed) notes.push(unparsed === 1
+    ? "1 ainesrivi ei ole sovitussa muodossa, eikä sitä skaalata."
+    : `${unparsed} ainesriviä ei ole sovitussa muodossa, eikä niitä skaalata.`);
+  setStatus("singleCleanupStatus",
+    `Tuotu tekoälyltä – tarkista ja paina Luo resepti.${notes.length ? " " + notes.join(" ") : ""}`, !notes.length);
+}
+
+function openAiRecipeModal() {
+  document.getElementById("aiRecipeModal").classList.add("open");
+}
+
+function closeAiRecipeModal() {
+  document.getElementById("aiRecipeModal").classList.remove("open");
+}
+
 // ---- Siivousvienti: kaikki listan reseptit, vain tunniste, nimi ja Ainekset ----
 
 function cleanupExportPrompt(count) {
@@ -2240,6 +2376,14 @@ document.getElementById("scaleCustom").addEventListener("input", e => {
   e.target.classList.toggle("invalid", factor === null);
   if (factor !== null) setScaleFactor(factor);
 });
+document.getElementById("createAiRecipeBtn").addEventListener("click", openAiRecipeModal);
+document.getElementById("closeAiRecipeBtn").addEventListener("click", closeAiRecipeModal);
+document.getElementById("shareAiPromptBtn").addEventListener("click", shareNewRecipePrompt);
+document.getElementById("copyAiPromptBtn").addEventListener("click", copyNewRecipePrompt);
+document.getElementById("importAiRecipeBtn").addEventListener("click", importNewRecipe);
+document.getElementById("aiRecipeModal").addEventListener("click", e => {
+  if (e.target.id === "aiRecipeModal") closeAiRecipeModal();
+});
 document.getElementById("shareSingleCleanupBtn").addEventListener("click", shareSingleCleanup);
 document.getElementById("copySingleCleanupBtn").addEventListener("click", copySingleCleanup);
 document.getElementById("shareCleanupBtn").addEventListener("click", () => shareExport(buildCleanupExport, "cleanupExportStatus"));
@@ -2285,7 +2429,7 @@ document.getElementById("recipeModal").addEventListener("click", e => {
 });
 
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { closeRecipeModal(); closeCleanupImport(); }
+  if (e.key === "Escape") { closeRecipeModal(); closeCleanupImport(); closeAiRecipeModal(); }
 });
 
 // Poistetaan mahdolliset vanhentuneet redirect-tilat jotka aiheuttavat kirjautumislooppia
