@@ -348,6 +348,18 @@
       line-height:1.45;
     }
 
+    .recipe-export-row{
+      display:flex;
+      flex-wrap:wrap;
+      align-items:center;
+      gap:8px;
+      margin-top:12px;
+    }
+    .recipe-export-row button{
+      width:auto;
+      padding:8px 12px;
+      font-size:14px;
+    }
     .tag-filter-row{
       display:flex;
       flex-wrap:wrap;

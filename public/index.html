@@ -36,7 +36,7 @@
           <div>
             <h1>Mitä tänään syötäisiin</h1>
             <div class="muted">Firebase-versio. Ruoat, reseptit, tagit ja historia Firestoressa.</div>
-            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13a</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">v2026-12-13b</div>
           </div>
           <div>
             <label>Käyttäjä</label>
@@ -109,6 +109,12 @@
             <div><label>&nbsp;</label><button id="refreshRecipesBtn" class="secondary">Päivitä reseptilista</button></div>
           </div>
           <div id="recipeTagFilter" class="tag-filter-row"></div>
+          <div class="recipe-export-row">
+            <span class="small muted">Vie listan reseptit (<span id="recipeExportCount">0</span>) tekoälylle:</span>
+            <button id="shareRecipesBtn" class="secondary">Jaa tiedostona</button>
+            <button id="copyRecipesBtn" class="secondary">Kopioi tekstinä</button>
+          </div>
+          <div id="recipeExportStatus"></div>
           <div class="small muted" style="margin-top:8px;">Muokkauksessa resepti säilyy samana tietueena. Passivointi poistaa reseptin aktiivikäytöstä.</div>
           <div id="recipeManagerStatus"></div>
           <div id="recipeManagerList" class="recipe-list"></div>
@@ -226,9 +232,12 @@
 
       <div class="modal-actions">
         <button id="editRecipeBtn" class="ghost">Muokkaa</button>
+        <button id="shareRecipeBtn" class="secondary">Jaa</button>
+        <button id="copyRecipeBtn" class="secondary">Kopioi</button>
         <button id="restoreRecipeBtn" class="secondary" style="display:none;">Palauta aktiiviseksi</button>
         <button id="archiveRecipeBtn" class="danger">Passivoi resepti</button>
       </div>
+      <div id="recipeExportModalStatus"></div>
 
       <div id="recipeViewMode">
         <h3>Ainekset</h3>

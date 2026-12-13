@@ -455,6 +455,230 @@ function formatRecipeMeta(recipe) {
   return parts.join(" • ");
 }
 
+function getFilteredRecipes() {
+  const term = normalizeText(state.recipeSearch || "");
+
+  // Kerää reseptiIdt joilla on valitut tagit
+  let allowedRecipeIds = null;
+  if (state.recipeTagFilter.length > 0) {
+    allowedRecipeIds = new Set();
+    state.foods.forEach(food => {
+      const foodTags = food.tags || [];
+      if (!state.recipeTagFilter.every(t => foodTags.includes(t))) return;
+      // Ensin yritetään recipeId:llä, sitten nimellä jos ID ei täsmää
+      const byId = food.recipeId ? state.recipes.find(r => r.recipeId === food.recipeId) : null;
+      const match = byId || state.recipes.find(r => normalizeRecipeName(r.name) === normalizeRecipeName(food.name));
+      if (match) allowedRecipeIds.add(match.recipeId);
+    });
+  }
+
+  const filtered = state.recipes.filter(recipe => {
+    if (term && !normalizeText(recipe.name).includes(term)) return false;
+    if (allowedRecipeIds !== null && !allowedRecipeIds.has(recipe.recipeId)) return false;
+    return true;
+  });
+  return filtered;
+}
+
+// ---- Reseptien vienti tekoälylle (Markdown-teksti, jaetaan .txt-tiedostona tai kopioidaan) ----
+
+function getRecipeTags(recipe) {
+  const tags = new Set();
+  state.foods.forEach(food => {
+    // Sama linkityssääntö kuin listan tagisuodatuksessa: recipeId, muuten nimi
+    const byId = food.recipeId ? state.recipes.find(r => r.recipeId === food.recipeId) : null;
+    const linked = byId
+      ? byId.recipeId === recipe.recipeId
+      : normalizeRecipeName(food.name) === normalizeRecipeName(recipe.name);
+    if (linked) (food.tags || []).forEach(t => tags.add(t));
+  });
+  return [...tags].sort((a, b) => a.localeCompare(b, "fi"));
+}
+
+async function fetchActiveLogs(recipeId) {
+  const snap = await getDocs(collection(db, "recipes", recipeId, "logs"));
+  return snap.docs
+    .map(d => ({ logId: d.id, ...d.data() }))
+    .filter(l => l.active !== false)
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+}
+
+function exportSlug(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[åä]/g, "a").replace(/ö/g, "o")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "resepti";
+}
+
+function exportBlock(text, empty) {
+  const clean = String(text || "").replace(/\r/g, "").trim();
+  return clean || `(${empty})`;
+}
+
+function recipeToMarkdown(recipe, logs) {
+  const lines = [];
+  const tags = getRecipeTags(recipe);
+  lines.push(`# Resepti: ${recipe.name || "Nimetön resepti"}`, "");
+  lines.push(`- Tunniste: ${recipe.recipeId || "-"}`);
+  lines.push(`- Tagit: ${tags.length ? tags.join(", ") : "(ei tageja)"}`);
+  lines.push(`- Tila: ${recipe.active === false ? "passivoitu (ei aktiivikäytössä)" : "aktiivinen"}`);
+  if (logs.length) {
+    const rated = logs.find(l => Number(l.rating) > 0);
+    lines.push(`- Valmistettu: ${logs.length} ${logs.length === 1 ? "kerran" : "kertaa"}, viimeksi ${formatLogDate(logs[0].date)}${rated ? `, viimeisin arvio ${Number(rated.rating)}/5` : ""}`);
+  } else {
+    lines.push("- Valmistettu: ei merkintöjä");
+  }
+  lines.push("", "## Ainekset", "", exportBlock(recipe.ingredients, "ei aineksia"));
+  lines.push("", "## Valmistus", "", exportBlock(recipe.instructions, "ei valmistusohjetta"));
+  lines.push("", "## Huomiot", "", exportBlock(recipe.notes, "ei huomioita"));
+  if (logs.length) {
+    lines.push("", "## Valmistuskerrat (uusin ensin)");
+    logs.forEach(log => {
+      const rating = Number(log.rating) > 0 ? `arvio ${Number(log.rating)}/5` : "ei arviota";
+      lines.push("", `### ${formatLogDate(log.date)} – ${rating}`, "");
+      const changes = Array.isArray(log.changes) ? log.changes.filter(c => String(c || "").trim()) : [];
+      if (changes.length) {
+        lines.push("Muutokset perusohjeeseen:");
+        changes.forEach(c => lines.push(`- ${String(c).trim()}`));
+      } else {
+        lines.push("Muutokset perusohjeeseen: ei muutoksia");
+      }
+      const comment = String(log.comment || "").replace(/\r/g, "").trim();
+      if (comment) lines.push("", `Kommentti: ${comment}`);
+    });
+  }
+  return lines.join("\n");
+}
+
+function buildExportDocument(recipes, logsById, filterDescription) {
+  const count = recipes.length;
+  const header = [
+    "# Reseptivienti – Mitä tänään syötäisiin",
+    "",
+    `Viety ${formatLogDate(todayIsoDate())}. Reseptejä: ${count}. Valinta: ${filterDescription}.`,
+    "",
+    "## Ohje tiedoston lukijalle (tekoäly)",
+    "",
+    "Tämä tiedosto on vienti suomenkielisestä ateriasuunnittelusovelluksesta. Käyttäjä on antanut sen sinulle, jotta voit lukea, analysoida tai muokata reseptejä. Kaikki teksti on suomea.",
+    "",
+    "Rakenne:",
+    "- Jokainen resepti alkaa tason 1 otsikolla `# Resepti: <nimi>`. Reseptit on erotettu vaakaviivalla (`---`).",
+    "- Otsikon alla on tietolista: Tunniste (sovelluksen sisäinen id), Tagit (käyttäjän omat luokittelut, esim. ruoka-aine tai ateriatyyppi), Tila (aktiivinen tai passivoitu = poistettu käytöstä) ja yhteenveto valmistuskerroista.",
+    "- `## Ainekset`: vapaamuotoinen teksti, yleensä yksi aines määrineen per rivi.",
+    "- `## Valmistus`: vapaamuotoinen valmistusohje.",
+    "- `## Huomiot`: vapaamuotoisia lisätietoja.",
+    "- `## Valmistuskerrat` (vain jos reseptiä on tehty): toteutuneet valmistuskerrat uusimmasta vanhimpaan. Jokaisella kerralla on päivämäärä (pp.kk.vvvv), arvio 1–5 tähteä (tai \"ei arviota\"), muutokset perusohjeeseen ja kommentti. Muutokset koskivat vain sitä kertaa; ne EIVÄT ole osa perusohjetta, ellei niitä ole erikseen kirjattu Ainekset- tai Valmistus-osioon.",
+    "- Teksti `(ei aineksia)` tms. sulkeissa tarkoittaa, että kenttä on sovelluksessa tyhjä.",
+    "",
+    "Kun muokkaat tai ehdotat muutoksia reseptiin:",
+    "- Palauta muokattu resepti samassa muodossa: otsikko `# Resepti: <nimi>` sekä osiot `## Ainekset`, `## Valmistus` ja `## Huomiot`. Käyttäjä kopioi kunkin osion tekstin sellaisenaan sovelluksen vastaavaan kenttään, joten älä lisää osioiden sisään selityksiä – kirjoita perustelut erikseen reseptin ulkopuolelle.",
+    "- Älä muuta Tunnistetta. Tageja, tilaa ja valmistuskertoja ei tuoda takaisin sovellukseen, joten jätä ne pois palautuksesta.",
+    "- Käytä suomea, metrisiä yksiköitä ja suomalaisia lyhenteitä (dl, rkl, tl, g, kpl).",
+    "- Hyödynnä valmistuskertoja: hyvän arvion saaneet muutokset ovat ehdokkaita perusohjeeseen, huonon arvion saaneita kannattaa välttää.",
+    ""
+  ].join("\n");
+  const body = recipes.map(r => recipeToMarkdown(r, logsById[r.recipeId] || [])).join("\n\n---\n\n");
+  return `${header}\n---\n\n${body}\n`;
+}
+
+function exportFilterDescription() {
+  const parts = [];
+  if (state.recipeTagFilter.length) parts.push(`tagit ${state.recipeTagFilter.join(" + ")}`);
+  if (String(state.recipeSearch || "").trim()) parts.push(`haku "${String(state.recipeSearch).trim()}"`);
+  parts.push(state.includeInactiveRecipes ? "myös passivoidut" : "vain aktiiviset");
+  return parts.join(", ");
+}
+
+function exportFileNameForList() {
+  const tags = state.recipeTagFilter.map(exportSlug).join("-");
+  const search = String(state.recipeSearch || "").trim() ? exportSlug(state.recipeSearch) : "";
+  const label = [tags, search].filter(Boolean).join("-") || "kaikki";
+  return `reseptit-${label}-${todayIsoDate()}.txt`;
+}
+
+// Viimeksi koottu vienti talteen: jos jakaminen epäonnistuu hitaan haun takia
+// (selain vaatii tuoreen napautuksen), toinen painallus jakaa heti.
+let lastExport = { key: "", text: "", fileName: "" };
+
+async function buildListExport() {
+  const recipes = getFilteredRecipes();
+  if (!recipes.length) {
+    setStatus("recipeExportStatus", "Listalla ei ole vietäviä reseptejä.", false);
+    return null;
+  }
+  const key = "list:" + recipes.map(r => `${r.recipeId}:${r.updatedAt?.toMillis?.() || ""}:${r.logSummary?.count || 0}`).join("|");
+  if (lastExport.key === key) return lastExport;
+  const logsById = {};
+  await Promise.all(recipes
+    .filter(r => Number(r.logSummary?.count) > 0)
+    .map(async r => { logsById[r.recipeId] = await fetchActiveLogs(r.recipeId); }));
+  lastExport = { key, text: buildExportDocument(recipes, logsById, exportFilterDescription()), fileName: exportFileNameForList() };
+  return lastExport;
+}
+
+async function buildCurrentRecipeExport() {
+  const recipe = state.currentRecipe;
+  if (state.logLoadPromise) await state.logLoadPromise;
+  const logs = state.logLoadToken === recipe.recipeId ? state.recipeLogs : await fetchActiveLogs(recipe.recipeId);
+  return {
+    key: "",
+    text: buildExportDocument([recipe], { [recipe.recipeId]: logs }, `yksittäinen resepti "${recipe.name || ""}"`),
+    fileName: `resepti-${exportSlug(recipe.name)}-${todayIsoDate()}.txt`
+  };
+}
+
+function downloadTextFile(text, fileName) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function shareExport(builder, statusId) {
+  try {
+    setStatus(statusId, "Kootaan reseptejä...");
+    const exp = await builder();
+    if (!exp) return;
+    const file = new File([exp.text], exp.fileName, { type: "text/plain" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: exp.fileName });
+        setStatus(statusId, "Tiedosto jaettu.");
+      } catch (err) {
+        if (err.name === "AbortError") setStatus(statusId, "");
+        else if (err.name === "NotAllowedError") setStatus(statusId, "Vienti on valmis – paina Jaa uudelleen.", false);
+        else throw err;
+      }
+    } else {
+      downloadTextFile(exp.text, exp.fileName);
+      setStatus(statusId, `Jakaminen ei ole tuettu tässä selaimessa – tiedosto ladattiin: ${exp.fileName}`);
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus(statusId, err.message || "Vienti epäonnistui", false);
+  }
+}
+
+async function copyExport(builder, statusId) {
+  try {
+    setStatus(statusId, "Kootaan reseptejä...");
+    const exp = await builder();
+    if (!exp) return;
+    await navigator.clipboard.writeText(exp.text);
+    setStatus(statusId, "Kopioitu leikepöydälle – liitä tekoälyn keskusteluun.");
+  } catch (err) {
+    console.error(err);
+    setStatus(statusId, err.name === "NotAllowedError" ? "Kopiointi estettiin – paina Kopioi uudelleen." : (err.message || "Kopiointi epäonnistui"), false);
+  }
+}
+
+
 function syncRecipeManagerUi() {
   const panel = document.getElementById("recipeManagerPanel");
   const toggleBtn = document.getElementById("toggleRecipeManagerBtn");
@@ -489,28 +713,9 @@ function renderRecipeManager() {
     });
   }
 
-  const term = normalizeText(state.recipeSearch || "");
-
-  // Kerää reseptiIdt joilla on valitut tagit
-  let allowedRecipeIds = null;
-  if (state.recipeTagFilter.length > 0) {
-    allowedRecipeIds = new Set();
-    state.foods.forEach(food => {
-      const foodTags = food.tags || [];
-      if (!state.recipeTagFilter.every(t => foodTags.includes(t))) return;
-      // Ensin yritetään recipeId:llä, sitten nimellä jos ID ei täsmää
-      const byId = food.recipeId ? state.recipes.find(r => r.recipeId === food.recipeId) : null;
-      const match = byId || state.recipes.find(r => normalizeRecipeName(r.name) === normalizeRecipeName(food.name));
-      if (match) allowedRecipeIds.add(match.recipeId);
-    });
-  }
-
-  const filtered = state.recipes.filter(recipe => {
-    if (term && !normalizeText(recipe.name).includes(term)) return false;
-    if (allowedRecipeIds !== null && !allowedRecipeIds.has(recipe.recipeId)) return false;
-    return true;
-  });
+  const filtered = getFilteredRecipes();
   document.getElementById("recipeCount").textContent = String(state.recipes.length || 0);
+  document.getElementById("recipeExportCount").textContent = String(filtered.length);
   if (!filtered.length) {
     area.innerHTML = `<div class="recipe-empty">${state.includeInactiveRecipes ? "Hakuehdolla ei löytynyt reseptejä." : "Hakuehdolla ei löytynyt aktiivisia reseptejä."}</div>`;
     return;
@@ -539,6 +744,10 @@ function setRecipeModalMode(mode) {
   document.getElementById("recipeViewMode").style.display = state.modalMode === "view" ? "" : "none";
   document.getElementById("recipeEditMode").style.display = state.modalMode === "edit" ? "" : "none";
   document.getElementById("editRecipeBtn").style.display = (!state.isCreatingRecipe && state.modalMode === "view") ? "" : "none";
+  const canExport = !state.isCreatingRecipe && state.modalMode === "view" && !!state.currentRecipe?.recipeId;
+  document.getElementById("shareRecipeBtn").style.display = canExport ? "" : "none";
+  document.getElementById("copyRecipeBtn").style.display = canExport ? "" : "none";
+  setStatus("recipeExportModalStatus", "");
   document.getElementById("archiveRecipeBtn").style.display = (state.currentRecipe && !state.isCreatingRecipe && state.currentRecipe.active !== false) ? "" : "none";
   document.getElementById("restoreRecipeBtn").style.display = (state.currentRecipe && !state.isCreatingRecipe && state.currentRecipe.active === false) ? "" : "none";
   document.getElementById("saveRecipeBtn").textContent = state.isCreatingRecipe ? "Luo resepti" : "Tallenna muutokset";
@@ -1514,6 +1723,10 @@ document.getElementById("toggleInactiveRecipesBtn").addEventListener("click", as
 document.getElementById("refreshRecipesBtn").addEventListener("click", refreshRecipes);
 document.getElementById("closeRecipeModalBtn").addEventListener("click", closeRecipeModal);
 document.getElementById("editRecipeBtn").addEventListener("click", () => setRecipeModalMode("edit"));
+document.getElementById("shareRecipeBtn").addEventListener("click", () => shareExport(buildCurrentRecipeExport, "recipeExportModalStatus"));
+document.getElementById("copyRecipeBtn").addEventListener("click", () => copyExport(buildCurrentRecipeExport, "recipeExportModalStatus"));
+document.getElementById("shareRecipesBtn").addEventListener("click", () => shareExport(buildListExport, "recipeExportStatus"));
+document.getElementById("copyRecipesBtn").addEventListener("click", () => copyExport(buildListExport, "recipeExportStatus"));
 document.getElementById("saveRecipeBtn").addEventListener("click", saveRecipeEdits);
 document.getElementById("archiveRecipeBtn").addEventListener("click", archiveCurrentRecipe);
 document.getElementById("restoreRecipeBtn").addEventListener("click", () => restoreRecipe(""));
